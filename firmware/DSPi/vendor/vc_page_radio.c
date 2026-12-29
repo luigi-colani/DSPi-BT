@@ -600,5 +600,19 @@ static VcResult radio_bt_remote_set(VcCtx *c) {
     return r > 0 ? VC_OK : r == 0 ? VC_ERR_BUSY : VC_ERR_STATE;
 }
 
+#ifdef DSPI_BT_SOURCE
+static VcResult radio_bt_source_get(VcCtx *c) {
+    if (c->addr > BT_SRC_GET_CONFIG) return VC_ERR_ADDRESS;
+    if (wireless_present()) bt_audio_src_get(c->out, c->addr);
+    return VC_OK;
+}
+
+static VcResult radio_bt_source_set(VcCtx *c) {
+    RADIO_SET_NEEDS_RADIO();
+    int r = bt_audio_src_set(c->in, c->in_len);
+    return r == 0 ? VC_OK : r == -1 ? VC_ERR_STATE : VC_ERR_VALUE;
+}
+#endif
+
 #define VC_PAGE_DEF "pages/radio.def"
 #include "vc_page_table.inc"

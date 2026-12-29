@@ -105,6 +105,10 @@ uint8_t wireless_bt_aptx_set(bool on);      // queues the stored aptX HD endpoin
 uint16_t wireless_bt_aptx_pending(void);    // 0x100 | enable while that write is queued
 #endif
 uint8_t wireless_bt_bond_queue(void);   // the stored record in flash, NULL when none
+#ifdef DSPI_BT_SOURCE
+uint8_t wireless_bt_src_queue(void);    // queues a write of what bt_audio_src_apply() holds (VcResult)
+bool wireless_bt_src_pending(void);
+#endif
 uint8_t wireless_stage_flags(void);          // nonzero while a settings stage is open
 uint8_t wireless_wifi_scan(uint8_t action, const uint8_t *ssid, uint8_t n);
 // Wireless control (Phase 4). Both queue a settings write and return a VcResult. The token is

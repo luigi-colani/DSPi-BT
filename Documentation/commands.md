@@ -448,7 +448,7 @@ The page map is generated from the firmware's page table. Pages `0x0F` to `0x7F`
 | 0x0A | `CS` | 4 | 26 | Control Surfaces |
 | 0x0B | `XPORT` | 1 | 5 | UART and I2C control transports |
 | 0x0C | `CLOCK` | 1 | 9 | I2S clock pins and modes, MCK |
-| 0x0D | `RADIO` | 4 | 35 | Wireless radio status, Wi-Fi join and settings, Bluetooth status |
+| 0x0D | `RADIO` | 4 | 36 | Wireless radio status, Wi-Fi join and settings, Bluetooth status |
 | 0x0E | `LINK` | 1 | 4 | Channel links and single-channel moves within a link |
 | 0xF0 | `DIAG` | 1 | 53 | Bench and diagnostic commands with no stability promise |
 
@@ -2225,6 +2225,7 @@ The on-board CYW43439 radio of Pico W and Pico 2 W boards. Only wireless builds 
 | 0x59 | `BT_AAC_CONFIG` | G, S | none | 4 | 1 | SET_USB_ONLY, DEFERRED, FLASH | GET u8 stored enable (1 the AAC endpoint is offered, the default; 0 hidden, SBC only), flags (1 write queued), queued enable, 0. SET u8 0 or 1: stored, then applied once written; a stream already configured keeps its codec until the next configuration (build: `defined(DSPI_RADIO) && defined(DSPI_BT_AAC)` only) |
 | 0x5A | `BT_APTX_CONFIG` | G, S | none | 4 | 1 | SET_USB_ONLY, DEFERRED, FLASH | GET u8 stored enable (1 the aptX HD and aptX endpoints are offered, the default; 0 both hidden), flags (1 write queued), queued enable, 0. SET u8 0 or 1: stored, then applied once written; a stream already configured keeps its codec until the next configuration (build: `defined(DSPI_RADIO) && defined(DSPI_BT_APTX)` only) |
 | 0x5B | `BT_APTX_STATUS` | G | none | 32 | - |  | u8 flags (1 aptX HD and aptX endpoints offered, 2 setting write queued, 4 decoder kernel and tables loaded, 8 aptX holds the codec decoder memory, 16 finding the sync index, 32 muted or ramping up after a decoder restart), configured codec (0 SBC, 1 AAC, 2 aptX HD, 3 aptX, 255 none), aptX configuration byte (A2DP codec element byte 10, either variant: 32 44.1 kHz, 16 48 kHz, plus 2 stereo; 0 unless the stream is aptX HD or aptX), aptX streams refused the decoder memory and played as silence (since boot, saturates at 255); u32 payload bit/s, mean of the last second (0 unless the stream is aptX HD or aptX). From 8, zero unless Bluetooth is the input and the stream is aptX HD or aptX: u16 decoder restarts (saturate), sync indexes found (saturate); u32 blocks played as silence for loss, sync parity failures; u16 ring bytes, ring bytes in use, stage samples, blocks still muted, kernel and table bytes loaded, kernel and table bytes (build: `defined(DSPI_RADIO) && defined(DSPI_BT_APTX)` only) |
+| 0x60 | `BT_SOURCE` | G, S | index | 64 | 1-8 | SET_USB_ONLY, DEFERRED, FLASH | SET: u8 op, then its bytes. 1 u8 send (0 receive), u8 pair (0 to 3): stored, a changed direction ends the link; 2 u8 length (1.28 s units, 1 to 30): inquiry; 3 u8[6] address (MSB first, zeros the stored headphones), u8 pair afresh: connect and keep them; 4 disconnect; 5 forget the stored headphones; 6 clear the maxima. 2, 3, 4 and 6 need Bluetooth on (WL_SOURCES) and the send direction. GET 9, settings: u8 send, pair, flags (1 write queued, 2 headphones bonded, 4 Bluetooth on), 0; u8[6] headphones (MSB first, zeros none). GET 1 to 8, inquiry results: u8 valid, i8 dBm (127 unknown), u8[6] address, u8[3] class, 0, char[32] name. GET 0, zeros while receiving: u8 flags (1 on, 2 ready, 4 connected, 8 encrypted, 16 streaming, 32 inquiry, 64 the user's connect, 128 audio flows; clear: silence), set-up phase, AVDTP state, last problem, its status, disconnect reason; u16 its opcode; u8[6] address; u8 results, frames a packet; u8[4] SBC configuration; u16 frame bytes, peer MTU; u32 packets, frames, samples skipped, frames of silence by our clock; u16 backlog max ms, encode us last, worst, core 0 permille; u8 pair, i8 RSSI; u16 ACL MTU; u32 Hz; u16 streams started, queue full, command failures (build: `defined(DSPI_RADIO) && defined(DSPI_BT_SOURCE)` only) |
 
 <!-- VC:END RADIO -->
 
@@ -2768,6 +2769,7 @@ Every command, sorted by name and then by page, with its 16-bit ID. Each command
 | BT_PROF | [`DIAG.BT_PROF`](#18-diag-0xf0) | `0xF07F` | `DSPI_BT_PROF` |
 | BT_REMOTE | [`RADIO.BT_REMOTE`](#17a-radio-0x0d) | `0x0D56` | `DSPI_RADIO` |
 | BT_SNOOP_READ | [`DIAG.BT_SNOOP_READ`](#18-diag-0xf0) | `0xF072` | `DSPI_RADIO_BENCH` |
+| BT_SOURCE | [`RADIO.BT_SOURCE`](#17a-radio-0x0d) | `0x0D60` | `defined(DSPI_RADIO) && defined(DSPI_BT_SOURCE)` |
 | BT_STATUS | [`RADIO.BT_STATUS`](#17a-radio-0x0d) | `0x0D50` | `DSPI_RADIO` |
 | BUFFER_STATS | [`SYS.BUFFER_STATS`](#6-sys-0x01) | `0x0142` |  |
 | BUILD_INFO | [`SYS.BUILD_INFO`](#6-sys-0x01) | `0x0122` |  |

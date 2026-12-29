@@ -66,7 +66,11 @@ typedef void (*BtSnoopFn)(uint8_t dir, uint8_t type, const uint8_t *pkt, uint16_
 
 // Link mode: a Bluetooth host in a lease takes over the READY controller (bt_audio.c).
 #define BT_LINK_REC     1032u   // one ring record: header, ACL header and 1,021 B, rounded to 4
+#ifdef DSPI_BT_SOURCE
+#define BT_LINK_TX      1060u
+#else
 #define BT_LINK_TX      608u    // what the host sends: ring header, ACL header, acl_mtu (at most BT_ACLQ_BYTES / 2)
+#endif
 _Static_assert(BT_LINK_TX >= 4u + BT_ACL_HDR + BT_ACLQ_BYTES / 2u && BT_LINK_TX >= 4u + 3u + 255u, "host packets fit tx");
 #define BT_LINK_CHUNK   128u    // ring bytes written per pass (two 64 B backplane transfers)
 // A received record is read, then released to the controller, then handed to the host, each in a

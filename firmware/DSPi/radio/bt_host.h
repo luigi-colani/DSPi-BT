@@ -12,6 +12,9 @@
 #include <stdint.h>
 #include "bt_gatt.h"
 #include "wl_share.h"
+#ifdef DSPI_BT_SOURCE
+#include "bt_src.h"
+#endif
 #ifdef DSPI_BT_AAC
 #include "aac_dec.h"
 #include "rate_win.h"
@@ -20,7 +23,11 @@
 #define BT_ACL_HDR          4u
 #define BT_L2_HDR           4u
 #define BT_CMDQ_BYTES       192u
+#ifdef DSPI_BT_SOURCE
+#define BT_ACLQ_BYTES       2100u    // media out in whole 1021 B ACL packets (acl_mtu is at most half of this)
+#else
 #define BT_ACLQ_BYTES       1200u    // one full-size ACL packet plus signalling replies
+#endif
 #define BT_ACL_CREDITS_MAX  3u       // decision B5: never more than three ACL packets out
 #define BT_L2_CHANS         5u
 #define BT_L2_REASM         1024u    // one L2CAP PDU of up to BT_L2_MTU_MEDIA, header included
@@ -109,7 +116,18 @@ typedef struct {
     bool le_on;                       // advertise and accept one LE central (bt_le_enable())
     // Asked at each AVDTP Start: false refuses it with BAD_STATE and the stream stays open. NULL: always.
     bool (*start_ok)(void *ctx);
+#ifdef DSPI_BT_SOURCE
+    bool source;                      // the role: an A2DP source to headphones (bt_src.h) instead of a sink
+    bool (*peer_ok)(void *ctx, const uint8_t addr[6]);   // whether this device may connect to us. NULL: any
+#endif
 } BtHostOps;
+
+// The role belongs to the host, so two hosts could differ. Constant without the switch: the code vanishes.
+#ifdef DSPI_BT_SOURCE
+#define BT_IS_SRC(h)        ((h)->ops.source)
+#else
+#define BT_IS_SRC(h)        false
+#endif
 
 typedef struct {
     uint16_t lcid, rcid, psm, rmtu;   // rmtu: largest SDU the peer takes
@@ -312,7 +330,7 @@ enum { BT_DR_ON = 1, BT_DR_SENT = 2, BT_DR_ACK = 4, BT_DR_NAK = 8 };
 #define BT_DR_GAP           2u      // looks and reports at least two 2^20 us ticks (over 1 s) apart
 
 // Small offsets for the fields bt_host_tx_due() and bt_ctl.c rx_gap() read from RAM: ops stays below them.
-typedef struct {
+typedef struct BtHost {
     uint8_t  state, step;    // BT_HOST_*, config script step
     uint8_t  scan, scan_set; // wanted (with BT_SCAN_HELD) and last written Write_Scan_Enable (0xFF never)
     bool     waiting;        // a command is out
@@ -354,12 +372,17 @@ typedef struct {
     uint8_t  sdp[BT_SDP_SCRATCH];
     BtNowPlaying np;
     BtLe     le;
+#ifdef DSPI_BT_SOURCE
+    BtSrc    src;
+#endif
 } BtHost;
 
 // Reconnect round and the initiator path after it (current_architecture.md "Bluetooth reconnect").
 // AVDTP commands carry the phase as their transaction label.
 enum { BT_INI_NONE = 0, BT_INI_PAGE, BT_INI_CANCEL, BT_INI_AUTH, BT_INI_NEXT, BT_INI_L2SIG, BT_INI_DISCOVER,
-       BT_INI_CAPS, BT_INI_SETCONF, BT_INI_OPEN, BT_INI_L2MEDIA, BT_INI_WAIT };   // WAIT: for the retry tick
+       BT_INI_CAPS, BT_INI_SETCONF, BT_INI_OPEN, BT_INI_L2MEDIA, BT_INI_WAIT,   // WAIT: for the retry tick
+       BT_INI_START, BT_INI_SUSPEND, BT_INI_RECONF };   // source role: our Start, once the media channel is
+                                                        // open; Suspend and Reconfigure for a new sample rate
 #define BT_INI_SENT         0x08u    // the phase's packet is queued; clear: owed, sent when the queue takes it
 #define BT_INI_ARG          0x07u    // PAGE, AUTH, NEXT: bond index; CANCEL: 1 when the incoming phone is the paged one
 #define BT_INI(ph, arg)     ((uint8_t)((ph) << 4 | (arg)))
@@ -409,6 +432,9 @@ void bt_host_rssi_kick(BtHost *h, uint32_t now_us);
 
 // Internal, between the bt_*.c files of the host.
 bool bt_host_cmd(BtHost *h, uint16_t op, const uint8_t *p, uint8_t n);
+#ifdef DSPI_BT_SOURCE
+void bt_host_round_stop(BtHost *h);   // ends a reconnect round, cancelling a page that is out
+#endif
 bool bt_host_secure(BtHost *h);   // true when the link is encrypted; else starts pairing
 void bt_host_ini(BtHost *h, uint8_t ini);   // sets the reconnect phase and sends what it owes
 uint8_t *bt_l2_alloc(BtHost *h, uint16_t cid, uint16_t n);   // payload space, NULL when full

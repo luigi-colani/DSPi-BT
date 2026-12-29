@@ -21,6 +21,9 @@
 #include "usb_audio.h"
 #include "usb_descriptors.h"
 #include "wireless.h"
+#ifdef DSPI_BT_SOURCE
+#include "radio/bt_tap.h"
+#endif
 #include "radio/bt_auto.h"
 #include "radio/bt_le.h"
 #include "radio/ctrl_radio.h"
@@ -210,6 +213,15 @@ static uint16_t   s_dr_play;     // the playout's share of the sink delay when l
 static uint8_t    s_rc_last, s_rc_sent;   // RADIO.BT_REMOTE: the last action asked, and presses sent
 static uint8_t    s_ret;         // the input the auto switch left, plus one (BT_AUTO_NONE): RAM only
 static BtNote     s_note;
+#ifdef DSPI_BT_SOURCE
+static bool       s_send;        // the stored direction: the host is a source (BtHostOps.source)
+static uint8_t    s_hp[6];       // the headphones to send to, zeros none
+#define SENDING() s_send
+#define PLAYING(h) ((h)->av.state == BT_AV_STREAMING || ((h)->ops.source && (h)->connected && (h)->src.claim))   // a rate change too
+#else
+#define SENDING() false
+#define PLAYING(h) ((h)->av.state == BT_AV_STREAMING)
+#endif
 #ifdef DSPI_BT_AAC
 static bool       s_aac_on = true;   // RADIO.BT_AAC_CONFIG as stored
 #ifdef DSPI_BT_APTX
@@ -268,6 +280,7 @@ static inline bool airplay_plays(void) {
 
 // Inlined for the RAM poll gate. A lease held for BLE control alone (sink off) is never reachable for audio.
 static inline __attribute__((always_inline)) bool reachable(void) {
+    if (SENDING()) return (s_cfg & BT_CFG_ON) != 0;   // behind every input
     return wl_share_bt_reachable((s_cfg & BT_CFG_ON) != 0, (s_cfg & BT_CFG_AUTO_SWITCH) != 0,
                                  active_input_source == INPUT_SOURCE_BLUETOOTH ||
                                      (input_source_change_pending && pending_input_source == INPUT_SOURCE_BLUETOOTH));
@@ -295,6 +308,7 @@ static inline __attribute__((always_inline)) bool lease_wanted(void) {
 _Static_assert(BT_CFG_DISCOVERABLE == BT_SCAN_INQUIRY << 1 && BT_CFG_CONNECTABLE == BT_SCAN_PAGE << 1,
                "bt_cfg scan bits sit one above Write_Scan_Enable's");
 static inline __attribute__((always_inline)) uint8_t scan_want(bool reach) {
+    if (SENDING()) return reach ? BT_SCAN_PAGE : 0u;   // our headphones may call; nobody can find us
     return reach ? (uint8_t)((s_cfg >> 1) & (BT_SCAN_INQUIRY | BT_SCAN_PAGE)) : 0u;
 }
 
@@ -317,6 +331,26 @@ static bool bond_find(void *ctx, const uint8_t addr[6], uint8_t key[16]) {
     return false;
 }
 
+#ifdef DSPI_BT_SOURCE
+// Whether addr is bonded, and *hp whether as headphones.
+static bool bond_kind(const BtLease *l, const uint8_t addr[6], bool *hp) {
+    const uint8_t *b = l && l->bond_pending && memcmp(l->bond + B_ADDR, addr, 6) == 0 ? l->bond : NULL;
+    const RadioStoreRec *r = wireless_store();
+    for (unsigned i = 0; !b && r && i < RADIO_STORE_BONDS; i++)
+        if (seq_of(r->bonds[i]) && memcmp(r->bonds[i] + B_ADDR, addr, 6) == 0) b = r->bonds[i];
+    *hp = b && (b[B_TYPE] & RADIO_BOND_IS_HP);
+    return b != NULL;
+}
+
+// Sending, only the chosen headphones may connect; receiving, no headphones: they would hold the link a phone needs.
+static bool peer_ok(void *ctx, const uint8_t addr[6]) {
+    bool hp, bonded = bond_kind(ctx, addr, &hp);
+    return s_send ? bonded && memcmp(addr, s_hp, 6) == 0 : !hp;
+}
+
+static void src_choose(const uint8_t addr[6]);
+#endif
+
 static void bond_new(void *ctx, const uint8_t addr[6], const uint8_t key[16], uint8_t type) {
     BtLease *l = ctx;
     memset(l->bond, 0, sizeof l->bond);
@@ -324,11 +358,28 @@ static void bond_new(void *ctx, const uint8_t addr[6], const uint8_t key[16], ui
     memcpy(l->bond + B_KEY, key, 16);
     l->bond[B_TYPE] = type;
     l->bond_pending = wireless_bt_bond_queue() == 0;
+#ifdef DSPI_BT_SOURCE
+    if (s_send) {   // pairing happens only with the headphones the user is connecting
+        l->bond[B_TYPE] |= RADIO_BOND_IS_HP;
+        src_choose(addr);   // in the same write
+    }
+#endif
 }
 
 // Reconnect paging order: a bond not yet written (the newest), then the stored ones by sequence, newest first.
 static bool bond_at(void *ctx, uint8_t i, uint8_t addr[6]) {
     const BtLease *l = ctx;
+#ifdef DSPI_BT_SOURCE
+    if (s_send) {   // the chosen headphones alone
+        bool hp;
+        if (i || !bond_kind(l, s_hp, &hp)) return false;
+        memcpy(addr, s_hp, 6);
+        return true;
+    }
+#define NOT_PHONE(b) ((b)[B_TYPE] & RADIO_BOND_IS_HP)
+#else
+#define NOT_PHONE(b) false
+#endif
     const uint8_t *pend = l->bond_pending ? l->bond + B_ADDR : NULL;
     if (pend && i-- == 0) {
         memcpy(addr, pend, 6);
@@ -341,7 +392,7 @@ static bool bond_at(void *ctx, uint8_t i, uint8_t addr[6]) {
         for (unsigned k = 0; k < RADIO_STORE_BONDS; k++) {
             const uint8_t *b = r->bonds[k];
             uint16_t s = seq_of(b);
-            if (s > top && s < below && !(pend && memcmp(b + B_ADDR, pend, 6) == 0)) best = b, top = s;
+            if (s > top && s < below && !NOT_PHONE(b) && !(pend && memcmp(b + B_ADDR, pend, 6) == 0)) best = b, top = s;
         }
         if (!best) break;
         if (i-- == 0) {
@@ -836,6 +887,21 @@ static void lease_take(void) {
     o->le_msg = le_msg;
     o->le_on = s_le_on;
     o->start_ok = start_ok;
+#ifdef DSPI_BT_SOURCE
+    o->source = s_send;
+    o->peer_ok = peer_ok;
+    if (s_send) {
+        o->vol_get = NULL;
+        o->vol_set = NULL;
+        o->delay_get = NULL;
+#ifdef DSPI_BT_AAC
+        o->aac_off = true;   // one source endpoint: SBC
+#endif
+#ifdef DSPI_BT_APTX
+        o->aptx_off = true;
+#endif
+    }
+#endif
     l->bond_pending = false;
     // A fresh host counts streams from 0: a playout still selected must not miss its first.
     s_starts = s_auto_seen = 0;
@@ -850,6 +916,9 @@ static void lease_end(void) {
     bt_ctl_detach(&s_rb->bt, &s_rb->bus);
     if (s_bt) memset(s_bt->bond, 0, sizeof s_bt->bond);
     s_bt = NULL;
+#ifdef DSPI_BT_SOURCE
+    bt_tap.on = false;
+#endif
 }
 
 void bt_audio_init(RadioBoot *rb) { s_rb = rb; }
@@ -867,7 +936,7 @@ static void reach_sync(BtLease *l) {
     uint32_t now = time_us_32();
     bt_host_scan_hold(&l->host, wifi_hold(now));
     const BtHost *h = &l->host;
-    if (wl_share_bt_drop(&s_wifi, h->connected, h->av.state == BT_AV_STREAMING, h->disc_sent, now))
+    if (wl_share_bt_drop(&s_wifi, h->connected, PLAYING(h), h->disc_sent, now))
         bt_host_disconnect(&l->host);   // reason 0x13: the phone keeps the bond
 #endif
     if (!r) bt_host_disconnect(&l->host);
@@ -886,7 +955,7 @@ static inline __attribute__((always_inline)) bool reach_due(const BtLease *l, ui
 // The notify events: Bluetooth state on any change of it or a move, now playing when its count moves.
 static void bt_note(void) {
     const BtHost *h = s_bt ? &s_bt->host : NULL;
-    uint8_t moved, link = bt_auto_flags(h, s_ret), play = h ? bt_auto_play(h) : 0u;
+    uint8_t moved, link = bt_auto_flags(h, s_ret), play = h && !SENDING() ? bt_auto_play(h) : 0u;
     uint8_t due = bt_note_due(&s_note, link, play, bt_audio_np_seq(), &moved);
     if (due & BT_NOTE_STATE) notify_push_bt_state(link, play, moved, s_ret != BT_AUTO_NONE ? (uint8_t)(s_ret - 1u) : 0xFFu);
     if (due & BT_NOTE_TEXT) notify_push_bt_now_playing(s_note.seq);
@@ -962,7 +1031,7 @@ void bt_audio_le_config(bool on) {
 BtHost *bt_audio_le_host(void) { return s_bt && s_bt->host.le_conn ? &s_bt->host : NULL; }
 
 bool bt_audio_connected(void) { return s_bt && s_bt->host.connected; }
-bool bt_audio_streaming(void) { return s_bt && s_bt->host.av.state == BT_AV_STREAMING; }
+bool bt_audio_streaming(void) { return s_bt && PLAYING(&s_bt->host); }
 
 #ifdef DSPI_RADIO_BENCH
 static uint32_t inj_rand(BtInject *j) {
@@ -1299,7 +1368,7 @@ void bt_audio_bench_poll(void) {
 void bt_audio_stream_facts(CsStream *o) {
     const BtHost *h = s_bt ? &s_bt->host : NULL;
     memset(o, 0, sizeof *o);
-    o->state = !(s_cfg & BT_CFG_ON) ? CS_STREAM_OFF : !h || !h->connected ? CS_STREAM_IDLE
+    o->state = !(s_cfg & BT_CFG_ON) || SENDING() ? CS_STREAM_OFF : !h || !h->connected ? CS_STREAM_IDLE
              : h->av.state != BT_AV_STREAMING ? CS_STREAM_CONNECTED : CS_STREAM_ON;
     if (o->state != CS_STREAM_ON) return;
 #ifdef DSPI_BT_AAC
@@ -1334,7 +1403,7 @@ uint16_t bt_audio_buffer_ms(void) {
 }
 
 int bt_audio_remote(uint8_t action) {
-    if (!s_bt) return -1;
+    if (!s_bt || SENDING()) return -1;
     int r = bt_rc_pass(&s_bt->host, action);
     if (r > 0) {
         s_rc_last = action;
@@ -1407,7 +1476,7 @@ void bt_audio_np_progress(uint32_t *pos_ms, uint32_t *len_ms) {
 }
 
 _Static_assert(BT_AUDIO_NP_STOPPED == 1 && BT_AUDIO_NP_PAUSED == 2 && BT_AUDIO_NP_PLAYING == 3, "bt_auto_play()");
-uint8_t bt_audio_np_state(void) { return s_bt ? bt_auto_play(&s_bt->host) : (uint8_t)BT_AUDIO_NP_NONE; }
+uint8_t bt_audio_np_state(void) { return s_bt && !SENDING() ? bt_auto_play(&s_bt->host) : (uint8_t)BT_AUDIO_NP_NONE; }
 
 // A host not yet configured reads the name in its own script, so only a live one needs telling.
 void bt_audio_rename(void) {
@@ -1420,8 +1489,193 @@ bool bt_audio_selectable(void) {
 #ifdef DSPI_RADIO_BENCH
     if (wireless_absent) return true;   // the injector's playout on a plain Pico: no host, no lease
 #endif
-    return (s_cfg & BT_CFG_ON) != 0;
+    return (s_cfg & BT_CFG_ON) != 0 && !SENDING();
 }
+
+#ifdef DSPI_BT_SOURCE
+// ---- Bluetooth as a source (radio/bt_src.h) ----
+
+enum { SRC_CFG = 1, SRC_ADDR = 2, SRC_FORGET = 4 };
+static struct {                  // settings queued for the next write
+    uint8_t what, cfg, addr[6], gone[6];
+} s_src_q;
+static uint32_t s_src_win, s_src_us;
+static uint16_t s_src_last, s_src_worst, s_src_permille;
+
+static bool src_queue(uint8_t what) {
+    if (wireless_bt_src_queue() != 0) return false;
+    s_src_q.what |= what;
+    return true;
+}
+
+// The headphones the user connected or paired: the ones to call from now on.
+static void src_choose(const uint8_t addr[6]) {
+    memcpy(s_hp, addr, 6);
+    memcpy(s_src_q.addr, addr, 6);
+    src_queue(SRC_ADDR);
+}
+
+bool bt_audio_src_wants_send(void) { return (s_src_q.what & SRC_CFG) && (s_src_q.cfg & RADIO_BT_SRC_SEND); }
+
+void bt_audio_src_apply(RadioStoreRec *n) {
+    if (n) {
+        if (s_src_q.what & SRC_CFG) n->bt_src = s_src_q.cfg;
+        if (s_src_q.what & SRC_FORGET) radio_store_src_forget(n, s_src_q.gone);
+        if (s_src_q.what & SRC_ADDR) radio_store_src_choose(n, s_src_q.addr);
+    }
+    s_src_q.what = 0;
+}
+
+void bt_audio_src_config(const RadioStoreRec *r) {
+    uint8_t v = r ? r->bt_src : 0u;
+    bool send = (v & RADIO_BT_SRC_SEND) != 0;
+    if (r) memcpy(s_hp, r->bt_src_addr, 6);
+    else memset(s_hp, 0, 6);
+    bt_tap.want = (uint8_t)RADIO_BT_SRC_PAIR(v);
+    if (send == s_send) return;
+    if (s_bt) lease_end();   // the next poll starts a host in the other role
+    s_send = send;
+    s_ret = BT_AUTO_NONE;
+}
+
+// At most one SBC frame encoded or one packet queued.
+void bt_audio_src_poll(void) {
+    BtLease *l = s_bt;
+    if (!l || !s_send) return;
+    BtHost *h = &l->host;
+    uint32_t t = time_us_32();
+    if (bt_src_run(h, t, audio_state.freq)) wireless_wake();
+    uint32_t dt = time_us_32() - t;
+    if (h->src.running) {
+        s_src_us += dt;
+        if (dt > 20u) s_src_last = (uint16_t)dt;
+        if (dt > s_src_worst) s_src_worst = (uint16_t)(dt > 0xFFFFu ? 0xFFFFu : dt);
+    }
+    if (t - s_src_win >= 1000000u) {
+        s_src_permille = (uint16_t)(s_src_us / ((t - s_src_win) / 1000u));
+        s_src_us = 0;
+        s_src_win = t;
+    }
+    if (h->src.user && h->encrypted && !memcmp(h->peer, h->src.target, 6) && !wireless_bt_src_pending()) {   // bonded before, perhaps as a phone
+        bool hp;
+        if (bond_kind(l, h->src.target, &hp) && (!hp || memcmp(h->src.target, s_hp, 6) != 0)) src_choose(h->src.target);
+    }
+}
+
+static void addr_msb(uint8_t *o, const uint8_t *a) {
+    for (unsigned i = 0; i < 6u; i++) o[i] = a[5u - i];
+}
+
+// Little-endian fields; layout in pages/radio.def (BT_SOURCE).
+void bt_audio_src_get(uint8_t o[BT_SRC_STATUS_LEN], uint16_t index) {
+    memset(o, 0, BT_SRC_STATUS_LEN);
+    const BtHost *h = s_bt && s_send ? &s_bt->host : NULL;
+    if (index == BT_SRC_GET_CONFIG) {
+        bool hp;
+        o[0] = s_send;
+        o[1] = bt_tap.want;
+        o[2] = (uint8_t)((wireless_bt_src_pending() ? 1u : 0u) | (bond_kind(s_bt, s_hp, &hp) && hp ? 2u : 0u) |
+                         ((s_cfg & BT_CFG_ON) ? 4u : 0u));
+        addr_msb(o + 4, s_hp);
+        return;
+    }
+    if (!h) return;
+    const BtSrc *s = &h->src;
+    if (index) {   // one inquiry result
+        if (index > s->n_found) return;
+        const BtSrcFound *f = &s->found[index - 1u];
+        o[0] = 1;
+        o[1] = (uint8_t)f->rssi;
+        addr_msb(o + 2, f->addr);
+        for (unsigned i = 0; i < 3u; i++) o[8 + i] = f->cod[2u - i];
+        memcpy(o + 12, f->name, sizeof f->name);
+        return;
+    }
+    o[0] = (uint8_t)(1u | (h->state == BT_HOST_READY ? 2u : 0u) | (h->connected ? 4u : 0u) | (h->encrypted ? 8u : 0u) |
+                     (h->av.state == BT_AV_STREAMING ? 16u : 0u) | (s->scanning || s->scan_want ? 32u : 0u) |
+                     (s->user || s->page_want ? 64u : 0u) | (s->running && !s->quiet && bt_tap.on ? 128u : 0u));
+    o[1] = BT_INI_PH(h->ini);
+    o[2] = h->av.state;
+    o[3] = h->err;
+    o[4] = h->err_status;
+    o[5] = h->disc_reason;
+    memcpy(o + 6, &h->err_op, 2);
+    addr_msb(o + 8, h->peer);
+    o[14] = s->n_found;
+    o[15] = s->fpp;
+    memcpy(o + 16, h->av.sbc, 4);
+    memcpy(o + 20, &s->flen, 2);
+    if (h->av.media) memcpy(o + 22, &h->ch[h->av.media - 1u].rmtu, 2);
+    memcpy(o + 24, &s->packets, 4);
+    memcpy(o + 28, &s->frames, 4);
+    memcpy(o + 32, &s->skipped, 4);
+    memcpy(o + 36, &s->silent, 4);
+    memcpy(o + 40, &s->backlog_max_ms, 2);
+    memcpy(o + 42, &s_src_last, 2);
+    memcpy(o + 44, &s_src_worst, 2);
+    memcpy(o + 46, &s_src_permille, 2);
+    o[48] = bt_tap.pair;
+    o[49] = (uint8_t)h->rssi;
+    memcpy(o + 50, &h->acl_mtu, 2);
+    memcpy(o + 52, &s->rate, 4);
+    memcpy(o + 56, &s->starts, 2);
+    memcpy(o + 58, &h->n[BT_N_QUEUE_FULL], 2);
+    memcpy(o + 60, &h->n[BT_N_CMD_FAILS], 2);
+}
+
+int bt_audio_src_set(const uint8_t *in, uint16_t n) {
+    static const uint8_t zero[6];
+    switch (in[0]) {   // settings, whatever the direction
+    case BT_SRC_OP_CONFIG:   // u8 send, u8 pair
+        if (n != 3 || in[1] > 1u || in[2] >= BT_TAP_PAIRS) return -2;
+        s_src_q.cfg = (uint8_t)((in[1] ? RADIO_BT_SRC_SEND : 0u) | in[2] << 1);
+        return src_queue(SRC_CFG) ? 0 : -1;
+    case BT_SRC_OP_FORGET:
+        if (n != 1) return -2;
+        if (!memcmp(s_hp, zero, 6)) return 0;
+        if ((s_src_q.what & SRC_FORGET) || !src_queue(SRC_FORGET)) return -1;   // one at a time
+        if (s_bt && s_send) {
+            bt_host_disconnect(&s_bt->host);
+            if (s_bt->bond_pending && !memcmp(s_bt->bond + B_ADDR, s_hp, 6)) {
+                memset(s_bt->bond, 0, sizeof s_bt->bond);
+                s_bt->bond_pending = false;
+            }
+        }
+        s_src_q.what &= (uint8_t)~SRC_ADDR;
+        memcpy(s_src_q.gone, s_hp, 6);
+        memset(s_hp, 0, 6);   // from now on they may not connect
+        return 0;
+    default: break;
+    }
+    if (!s_bt || !s_send || !reachable()) return -1;
+    BtHost *h = &s_bt->host;
+    bool ok = true;
+    switch (in[0]) {
+    case BT_SRC_OP_SCAN:   // u8 length, 1.28 s units
+        if (n != 2) return -2;
+        ok = !bt_audio_wifi_hold() && bt_src_scan(h, in[1]);
+        break;
+    case BT_SRC_OP_CONNECT: {   // address MSB first (zeros: the chosen headphones), u8 1 pair afresh
+        if (n != 8) return -2;
+        uint8_t a[6];
+        addr_msb(a, in + 1);
+        if (!memcmp(a, zero, 6)) memcpy(a, s_hp, 6);
+        if (!memcmp(a, zero, 6)) return -1;
+        ok = !bt_audio_wifi_hold() && bt_src_connect(h, a, in[7] != 0);
+        break;
+    }
+    case BT_SRC_OP_DISCONNECT: bt_host_disconnect(h); break;
+    case BT_SRC_OP_CLEAR:
+        s_src_worst = 0;
+        h->src.waits = 0;
+        h->src.backlog_max_ms = 0;
+        break;
+    default: return -2;
+    }
+    wireless_wake();
+    return ok ? 0 : -1;
+}
+#endif
 
 void bt_audio_select(void) {
     if (s_sel) return;
@@ -2137,7 +2391,7 @@ static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 // A phone already configured keeps its codec; the next configuration sees the change.
 void bt_audio_aac_config(bool on) {
     s_aac_on = on;
-    if (s_bt) s_bt->host.ops.aac_off = !on;
+    if (s_bt && !SENDING()) s_bt->host.ops.aac_off = !on;
     wireless_wake();   // the notify event goes out from the next poll
 }
 
@@ -2183,7 +2437,7 @@ _Static_assert(sizeof(AacTables) <= 0xFFFFu, "BT_AAC_STATUS table counts are u16
 // As bt_audio_aac_config(): a phone already configured keeps its codec.
 void bt_audio_aptx_config(bool on) {
     s_aptx_on = on;
-    if (s_bt) s_bt->host.ops.aptx_off = !on;
+    if (s_bt && !SENDING()) s_bt->host.ops.aptx_off = !on;
 }
 
 // Little-endian fields; layout in pages/radio.def (BT_APTX_STATUS).

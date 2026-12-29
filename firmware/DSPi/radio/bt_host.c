@@ -66,6 +66,7 @@
 #define ACL_PACKET_TYPES    0xCC18u     // DM1 DH1 DM3 DH3 DM5 DH5, EDR allowed
 #define MIN_KEY_SIZE        7u
 #define COD_SPEAKER         0x240428u   // decision B9: rendering + audio, audio/video, loudspeaker
+#define COD_SOURCE          0x200408u   // source role: audio, audio/video
 #define IO_NO_IN_NO_OUT     0x03u
 #define AUTH_GENERAL_BOND   0x04u       // general bonding, no MITM (Just Works)
 
@@ -191,7 +192,7 @@ static uint16_t name_cmd(const BtHost *h, uint16_t op, uint8_t *o) {
         uint8_t *u = p + 3 + nl;
         u[0] = 3;
         u[1] = 0x03;   // complete list of 16-bit service UUIDs: Audio Sink
-        wr16(u + 2, 0x110Bu);
+        wr16(u + 2, BT_IS_SRC(h) ? 0x110Au : 0x110Bu);
     }
     wr16(o, op);
     o[2] = n;
@@ -205,7 +206,10 @@ static uint16_t script_cmd(BtHost *h, uint8_t *o) {
     case S_MASK: op = OP_EVENT_MASK; memcpy(p, k_event_mask, 8); n = 8; break;
     case S_SSP: op = OP_SSP_MODE; p[0] = 1; n = 1; break;
     case S_POLICY: op = OP_DEF_LINK_POLICY; wr16(p, 0x0005u); n = 2; break;   // role switch, sniff
-    case S_COD: op = OP_COD; p[0] = (uint8_t)COD_SPEAKER; p[1] = (uint8_t)(COD_SPEAKER >> 8); p[2] = (uint8_t)(COD_SPEAKER >> 16); n = 3; break;
+    case S_COD: {
+        uint32_t cod = BT_IS_SRC(h) ? COD_SOURCE : COD_SPEAKER;
+        op = OP_COD; p[0] = (uint8_t)cod; p[1] = (uint8_t)(cod >> 8); p[2] = (uint8_t)(cod >> 16); n = 3; break;
+    }
     case S_NAME: return name_cmd(h, OP_LOCAL_NAME, o);
     case S_EIR: return name_cmd(h, OP_EIR, o);
     case S_PAGE_TYPE: op = OP_PAGE_SCAN_TYPE; p[0] = 1; n = 1; break;   // interlaced
@@ -349,6 +353,10 @@ static void ini_kick(BtHost *h) {
     switch (ph) {
     case BT_INI_PAGE: {
         uint8_t p[13];
+#ifdef DSPI_BT_SOURCE
+        if (h->src.user && arg == BT_INI_ARG) memcpy(p, h->src.target, 6);
+        else
+#endif
         if (!h->ops.bond_at || !h->ops.bond_at(h->ops.ctx, arg, p)) {   // the round is over
             if (h->retry & BT_RETRY_OUT) h->retry = 0;   // the bond in retry is gone
             h->ini = h->retry ? BT_INI(BT_INI_WAIT, 0) : 0u;
@@ -358,7 +366,7 @@ static void ini_kick(BtHost *h) {
         wr16(p + 6, ACL_PACKET_TYPES);
         p[8] = 0x01;   // page scan repetition R1 (1.28 s), the phones' default
         p[9] = p[10] = p[11] = 0;   // reserved, clock offset unknown
-        p[12] = 0x01;   // the phone may take central: A2DP sources want it
+        p[12] = BT_IS_SRC(h) ? 0x00 : 0x01;   // the phone may take central: A2DP sources want it (so do we as one)
         sent = bt_host_cmd(h, OP_CREATE_CONN, p, 13);
         break;
     }
@@ -401,6 +409,9 @@ void bt_host_tick(BtHost *h, uint32_t now_us) {
     bt_rc_kick(h, now_us);
     bt_av_kick(h, now_us);
     if (h->le_conn) bt_le_tick(h, now_us);
+#ifdef DSPI_BT_SOURCE
+    if (BT_IS_SRC(h)) bt_src_tick(h, now_us);
+#endif
     if (BT_INI_PH(h->ini) != BT_INI_WAIT || (int32_t)(now_us - h->retry_at) < 0) return;
     h->retry |= BT_RETRY_OUT;
     bt_host_ini(h, BT_INI(BT_INI_PAGE, h->retry & BT_INI_ARG));
@@ -419,6 +430,10 @@ static void round_stop(BtHost *h) {
         if (h->connected && !h->disc_sent) disconnect(h, REASON_AUTH_FAIL);
     }
 }
+
+#ifdef DSPI_BT_SOURCE
+void bt_host_round_stop(BtHost *h) { round_stop(h); }
+#endif
 
 #ifdef WL_SHARE_WIFI_STREAMS
 void bt_host_scan_hold(BtHost *h, bool on) {
@@ -522,6 +537,9 @@ static void cmd_done(BtHost *h, uint16_t op, uint8_t status, const uint8_t *r, u
             h->disc_sent = false;
             if (status == STATUS_UNKNOWN_CONN && h->connected) link_gone(h);
         }
+#ifdef DSPI_BT_SOURCE
+        if (op == 0x0401u && BT_IS_SRC(h)) bt_src_scan_failed(h);   // Inquiry
+#endif
         uint8_t ph = BT_INI_PH(h->ini);
         if (op == OP_CREATE_CONN && (ph == BT_INI_PAGE || ph == BT_INI_CANCEL)) page_failed(h, status);
         // No page left to cancel: its Connection Complete has been and gone. One already up still reports.
@@ -571,6 +589,9 @@ static void event(BtHost *h, const uint8_t *e, uint16_t n) {
         if (len < 10) break;
         // ACL, nobody else, and connectable as wanted (a scan 0 not yet written lets a page through)
         bool ok = q[9] == 0x01 && !h->connected && h->state == BT_HOST_READY && (h->scan & BT_SCAN_PAGE);
+#ifdef DSPI_BT_SOURCE
+        ok = ok && (bt_src_may_pair(h, q) || !h->ops.peer_ok || h->ops.peer_ok(h->ops.ctx, q));
+#endif
         uint8_t ph = BT_INI_PH(h->ini), same = memcmp(q, h->peer, 6) == 0;
         if (ok) h->retry = 0;
         if (ok && ph == BT_INI_WAIT) {
@@ -581,7 +602,8 @@ static void event(BtHost *h, const uint8_t *e, uint16_t n) {
         } else if (ok && ph == BT_INI_CANCEL) {
             h->ini |= same;
         }
-        uint8_t x = ok ? 0x01u : REASON_RESOURCES;   // accept: stay peripheral; reject: decision B10
+        // accept: stay peripheral (a source becomes central); reject: decision B10
+        uint8_t x = ok ? (BT_IS_SRC(h) ? 0x00u : 0x01u) : REASON_RESOURCES;
         cmd_addr(h, ok ? OP_ACCEPT_CONN : OP_REJECT_CONN, q, &x, 1);
         if (!ok) h->n[BT_N_CONN_REJECTS]++;
         break;
@@ -667,7 +689,12 @@ static void event(BtHost *h, const uint8_t *e, uint16_t n) {
     case EVT_LINK_KEY_REQ: {
         if (len < 6) break;
         uint8_t key[16];
-        if (h->ops.bond_find && h->ops.bond_find(h->ops.ctx, q, key)) {
+#ifdef DSPI_BT_SOURCE
+        bool stale = h->src.repair && bt_src_may_pair(h, q);   // the user asked to pair afresh
+#else
+        const bool stale = false;
+#endif
+        if (!stale && h->ops.bond_find && h->ops.bond_find(h->ops.ctx, q, key)) {
             h->n[BT_N_KEY_FOUND]++;
             cmd_addr(h, OP_LINK_KEY_REPLY, q, key, 16);
         } else {
@@ -684,7 +711,12 @@ static void event(BtHost *h, const uint8_t *e, uint16_t n) {
         break;
     case EVT_IO_CAP_REQUEST: {
         if (len < 6) break;
+#ifdef DSPI_BT_SOURCE
+        // A source pairs only with what the user is connecting.
+        if (BT_IS_SRC(h) ? !bt_src_may_pair(h, q) : BT_INI_PH(h->ini) == BT_INI_AUTH) {
+#else
         if (BT_INI_PH(h->ini) == BT_INI_AUTH) {   // a phone we paged without our key: no new pairing
+#endif
             uint8_t r = REASON_NO_PAIRING;
             cmd_addr(h, OP_IO_CAP_NEG, q, &r, 1);
             break;
@@ -701,6 +733,9 @@ static void event(BtHost *h, const uint8_t *e, uint16_t n) {
         if (len >= 7 && q[0]) note(h, BT_HE_PAIRING, 0, q[0]);
         break;
     default:
+#ifdef DSPI_BT_SOURCE
+        if (BT_IS_SRC(h)) bt_src_event(h, code, q, len);
+#endif
         break;
     }
 }

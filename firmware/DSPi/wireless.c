@@ -82,6 +82,11 @@ enum { OP_COMMIT = 0x01, OP_FORGET = 0x02, OP_FORGET_ALL = 0x04, OP_ENABLE = 0x1
 #define OP_VBAN    0u
 #define OP_VB_NAME 0u
 #endif
+#ifdef DSPI_BT_SOURCE
+#define OP_BT_SRC  0x08u     // direction, pair and headphones: bt_audio.c holds the values
+#else
+#define OP_BT_SRC  0u
+#endif
 #ifdef DSPI_BT_APTX
 #define OP_BT_APTX 0x8000u
 #else
@@ -463,6 +468,9 @@ void wireless_big_sink_config(bool on, uint32_t peer) {
 // reads must be set first. Nothing here touches the radio.
 void wireless_boot_config(void) {
     const RadioStoreRec *r = wireless_store();
+#ifdef DSPI_BT_SOURCE
+    bt_audio_src_config(r);
+#endif
     bt_audio_config(r ? r->bt_cfg : 0);
 #if defined(DSPI_RADIO_AIRPLAY)
     airplay_config(r && r->airplay, r && (r->wl_auto & RADIO_WL_AUTO_AIRPLAY));   // before the boot preset asks whether AirPlay is selectable
@@ -1075,7 +1083,7 @@ uint8_t wireless_wifi_forget(uint8_t scope) {
     // Forgetting everything supersedes the settings queued before it.
     if (scope == 1 && s_inited)
         s_ops &= (uint16_t)~(OP_ENABLE | OP_CTRL | OP_AIRPLAY | OP_BT | OP_BOND | OP_FORGET_BT | OP_BT_AAC |
-                             OP_AP_AUTO | OP_VBAN | OP_VB_NAME | OP_BT_APTX);
+                             OP_AP_AUTO | OP_VBAN | OP_VB_NAME | OP_BT_APTX | OP_BT_SRC);
     return queue_op(scope == 1 ? OP_FORGET_ALL : OP_FORGET);
 }
 
@@ -1100,6 +1108,14 @@ bool wireless_store_take(void) {
         if (input_source_change_pending ? is_wireless(pending_input_source) : on) input_source_queue(to, INPUT_REQ_HAND);
         if (on) return false;
     }
+#ifdef DSPI_BT_SOURCE
+    if ((s_ops & OP_BT_SRC) && bt_audio_src_wants_send()) {   // sending ends the Bluetooth input: it leaves first
+        const bool on = active_input_source == INPUT_SOURCE_BLUETOOTH;
+        if (input_source_change_pending ? pending_input_source == INPUT_SOURCE_BLUETOOTH : on)
+            input_source_queue(INPUT_SOURCE_USB, INPUT_REQ_HAND);
+        if (on) return false;
+    }
+#endif
     if (s_ops & OP_COMMIT) {
         scan_drop();   // the flash owner takes the whole region
         return transient_region_radio_to_flash();
@@ -1155,6 +1171,9 @@ void wireless_store_write(void) {
     // A bond queued before the write, even one paired after the forget, goes with the rest.
     if (ops & OP_FORGET_BT) radio_store_forget_bonds(n);
     else if (ops & OP_BOND) bt_audio_bond_apply(n);
+#ifdef DSPI_BT_SOURCE
+    bt_audio_src_apply((ops & OP_BT_SRC) ? n : NULL);
+#endif
     static const uint8_t zero6[6];
     if ((n->ctrl_enable & RADIO_CTRL_BLE) && !memcmp(n->ble_addr, zero6, 6)) ble_addr_make(n->ble_addr);   // kept from then on
     radio_store_seal(n);
@@ -1186,6 +1205,9 @@ void wireless_store_write(void) {
     bt_audio_aptx_config(!(r && r->bt_aptx_off));
 #endif
     bt_audio_le_config(r && (r->ctrl_enable & RADIO_CTRL_BLE));
+#ifdef DSPI_BT_SOURCE
+    bt_audio_src_config(r);
+#endif
     bt_audio_config(r ? r->bt_cfg : 0);
     if (join_changed || err) join_apply(r, now);
     s_radio.wifi.hold = false;
@@ -1315,6 +1337,10 @@ uint16_t wireless_bt_aptx_pending(void) { return (uint16_t)((s_ops & OP_BT_APTX)
 
 // A bond from pairing: bt_audio.c keeps it in its lease until the write takes it.
 uint8_t wireless_bt_bond_queue(void) { return queue_op(OP_BOND); }
+#ifdef DSPI_BT_SOURCE
+uint8_t wireless_bt_src_queue(void) { return queue_op(OP_BT_SRC); }
+bool wireless_bt_src_pending(void) { return (s_ops & OP_BT_SRC) != 0; }
+#endif
 
 #ifdef DSPI_RADIO_BENCH
 uint8_t wireless_ctrl_enable_set(uint8_t bits) {

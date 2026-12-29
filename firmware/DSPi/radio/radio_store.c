@@ -126,9 +126,33 @@ void radio_store_bond_put(RadioStoreRec *r, const uint8_t b[RADIO_STORE_BOND_LEN
     slot[RADIO_BOND_VOL] = vol;
 }
 
+#ifdef DSPI_BT_SOURCE
+bool radio_store_src_choose(RadioStoreRec *r, const uint8_t addr[6]) {
+    for (unsigned i = 0; i < RADIO_STORE_BONDS; i++) {
+        uint8_t *s = r->bonds[i];
+        if (!bond_seq(s) || memcmp(s + RADIO_BOND_ADDR, addr, 6) != 0) continue;
+        s[RADIO_BOND_TYPE] |= RADIO_BOND_IS_HP;
+        memcpy(r->bt_src_addr, addr, 6);
+        return true;
+    }
+    return false;
+}
+
+void radio_store_src_forget(RadioStoreRec *r, const uint8_t addr[6]) {
+    for (unsigned i = 0; i < RADIO_STORE_BONDS; i++) {
+        uint8_t *s = r->bonds[i];
+        if (bond_seq(s) && memcmp(s + RADIO_BOND_ADDR, addr, 6) == 0) memset(s, 0, RADIO_STORE_BOND_LEN);
+    }
+    memset(r->bt_src_addr, 0, 6);
+}
+#endif
+
 bool radio_store_forget_bonds(RadioStoreRec *r) {
     bool changed = false;
     for (unsigned i = 0; i < sizeof r->bonds; i++) changed |= ((const uint8_t *)r->bonds)[i] != 0;
     memset(r->bonds, 0, sizeof r->bonds);
+#ifdef DSPI_BT_SOURCE
+    memset(r->bt_src_addr, 0, 6);
+#endif
     return changed;
 }

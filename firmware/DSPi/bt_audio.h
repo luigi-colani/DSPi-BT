@@ -139,6 +139,22 @@ void bt_audio_aac_inject_get(uint8_t out[BT_AAC_INJ_LEN], uint16_t page);
 int bt_audio_aptx_inject_set(const uint8_t *in, uint16_t len);
 #endif
 
+#ifdef DSPI_BT_SOURCE
+// Bluetooth as a source (radio/bt_src.h): RADIO.BT_SOURCE. GET 0 status, 1 to 8 inquiry results, 9 the
+// settings; layouts in pages/radio.def.
+#define BT_SRC_STATUS_LEN 64u
+#define BT_SRC_GET_CONFIG 9u
+enum { BT_SRC_OP_CONFIG = 1, BT_SRC_OP_SCAN, BT_SRC_OP_CONNECT, BT_SRC_OP_DISCONNECT, BT_SRC_OP_FORGET, BT_SRC_OP_CLEAR };
+void bt_audio_src_poll(void);        // every main-loop pass
+void bt_audio_src_get(uint8_t out[BT_SRC_STATUS_LEN], uint16_t index);
+int bt_audio_src_set(const uint8_t *in, uint16_t n);   // 0, -1 not now, -2 bad value
+// Settings write (wireless.c). wants_send: the queued change turns sending on. apply: moves what is queued into
+// the record, or drops it (NULL). config: the stored record (NULL none), before bt_audio_config().
+bool bt_audio_src_wants_send(void);
+void bt_audio_src_apply(RadioStoreRec *n);
+void bt_audio_src_config(const RadioStoreRec *r);
+#endif
+
 #ifdef DSPI_BT_PROF
 // DIAG.BT_PROF: core 0 time per bucket since the last reset (radio/bt_prof.h), BTP_PAGE
 // buckets per read from bucket `first` (wValue).
