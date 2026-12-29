@@ -20,6 +20,7 @@
 #define BT_SRC_STEP_US      3000000u // Suspend or Reconfigure unanswered this long: the audio channels start over
 #define BT_SRC_IDLE_US      5000000u // connected without a stream, nothing under way: started or set up again
 #define BT_SRC_TRIES        5u       // so often, then the headphones or the user must act
+#define BT_SRC_CALL_US      10000000u // no link and nothing under way: the headphones are called this long after the last call
 #define BT_SRC_KICK_US      1500000u // headphones that connect but open nothing: we drive after this
 
 struct BtHost;
@@ -42,7 +43,9 @@ typedef struct {
     bool     want48;                 // the pipeline's rate, asked for first at a stream set-up
     bool     kicked;                 // this link: we already drove a silent peer
     uint8_t  target[6];
+    bool     parked;                 // not called: the user disconnected them, or they refused our key
     uint32_t up_at;                  // tick time the link was first seen, 0 none
+    uint32_t idle_at;                // tick time without a link or anything under way since, 0 none
     uint8_t  reopen;                 // the audio channels start over: 1 to close, 2 closed and to open
     uint32_t asked;                  // the rate last asked for by a reconfigure: once until the rates agree again
     uint8_t  step;                   // the set-up step and stream state last seen
@@ -73,6 +76,7 @@ typedef struct {
 // before the controller has come up: bt_host_init() would drop it.
 bool bt_src_scan(struct BtHost *h, uint8_t len);              // 1 to 30, 1.28 s units
 bool bt_src_connect(struct BtHost *h, const uint8_t addr[6], bool repair);
+void bt_src_disconnect(struct BtHost *h);                     // and they are not called until connected again
 
 // One main-loop pass at pipeline rate hz: encodes at most one SBC frame, or queues at most one packet. True
 // when something was queued. A pipeline at neither 44.1 nor 48 kHz sends silence.

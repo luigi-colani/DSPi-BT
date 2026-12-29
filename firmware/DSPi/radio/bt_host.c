@@ -405,6 +405,17 @@ static void round_start(BtHost *h) {
     if (h->state == BT_HOST_READY && (h->scan & BT_SCAN_PAGE) && !h->connected && !h->ini) bt_host_ini(h, BT_INI(BT_INI_PAGE, 0));
 }
 
+#ifdef DSPI_BT_SOURCE
+// As a retry with no window left: a time-out schedules no other, a refused key ends it.
+void bt_host_call(BtHost *h) {
+    if (h->state != BT_HOST_READY || h->connected || h->ini) return;
+    h->retry = BT_RETRY_ON | BT_RETRY_OUT;
+    h->retry_left = 0;
+    round_start(h);
+    if (!h->ini) h->retry = 0;   // not connectable, held, or no bond
+}
+#endif
+
 void bt_host_tick(BtHost *h, uint32_t now_us) {
     bt_rc_kick(h, now_us);
     bt_av_kick(h, now_us);
@@ -489,6 +500,9 @@ static void page_failed(BtHost *h, uint8_t status) {
 static void security_done(BtHost *h, bool ok) {
     h->auth_pending = false;
     if (!ok) note(h, BT_HE_SECURITY, 0, 0);
+#ifdef DSPI_BT_SOURCE
+    if (!ok) h->src.parked = true;
+#endif
     bt_l2_security(h, ok);
     if (BT_INI_PH(h->ini) != BT_INI_AUTH) return;
     if (ok) {
@@ -776,7 +790,12 @@ void bt_host_set_scan(BtHost *h, uint8_t scan) {
     h->scan = scan & (BT_SCAN_INQUIRY | BT_SCAN_PAGE);
 #endif
     if (!(h->scan & BT_SCAN_PAGE)) round_stop(h);
-    else if (!(was & BT_SCAN_PAGE)) round_start(h);
+    else if (!(was & BT_SCAN_PAGE)) {
+#ifdef DSPI_BT_SOURCE
+        h->src.parked = false;   // switched on again: an earlier Disconnect no longer holds
+#endif
+        round_start(h);
+    }
 }
 
 void bt_host_rx(BtHost *h, uint8_t type, const uint8_t *p, uint16_t n, uint32_t now_us) {

@@ -9,8 +9,8 @@
 > [luigi-colani/DSPi-Console-BT](https://github.com/luigi-colani/DSPi-Console-BT). The official DSPi Console does not
 > know the headphone commands.
 >
-> **Status:** the sender passes its tests against simulated headphones on a computer, and an earlier prototype of it
-> played to real headphones. Version 1.1.8 itself has not run on a board yet.
+> **Status:** new. Version 1.1.8 has been paired with, played to and reconnected by itself to real headphones on a
+> Pico 2 W, controlled from the matching Console. Long runs and other headphone models have not been tested yet.
 
 **DSPi** transforms a Raspberry Pi Pico or other RP2040/RP2350-based board into a very competent and inexpensive little digital audio processor. It acts as a USB sound card with an onboard DSP engine, allowing you to make use of essential tools like room correction, active crossovers, parametric EQ, time alignment, loudness compensation, headphone crossfeed, limiting and bass enhancement.
 

@@ -82,12 +82,19 @@ bool bt_src_connect(BtHost *h, const uint8_t addr[6], bool repair) {
     BtSrc *s = &h->src;
     if (h->state == BT_HOST_IDLE || h->connected || s->user) return false;
     memcpy(s->target, addr, 6);
+    s->parked = false;
     s->repair = repair;
     s->page_want = true;
     s->scan_want = 0;
     if (s->scanning && bt_host_cmd(h, OP_INQUIRY_CANCEL, NULL, 0)) s->scanning = false;
     bt_host_round_stop(h);
     return true;
+}
+
+void bt_src_disconnect(BtHost *h) {
+    h->src.parked = true;
+    if (h->connected) bt_host_disconnect(h);
+    else bt_host_round_stop(h);
 }
 
 bool bt_src_may_pair(const BtHost *h, const uint8_t addr[6]) {
@@ -137,6 +144,7 @@ void bt_src_tick(BtHost *h, uint32_t now_us) {
         s->up_at = s->asked = 0;
         s->reopen = s->tries = s->step = 0;
         s->claim = false;
+        if (h->ini || s->scanning) s->idle_at = 0;
         if (h->ini) return;
         s->user = false;   // the user's page or link is over
         if (s->page_want && !s->scanning) {
@@ -149,9 +157,16 @@ void bt_src_tick(BtHost *h, uint32_t now_us) {
             s->scan_want = 0;
             s->n_found = 0;
             s->scanning = bt_host_cmd(h, OP_INQUIRY_MODE, &mode, 1) && bt_host_cmd(h, OP_INQUIRY, p, 5);
+        } else if (!s->scanning && !s->idle_at) {
+            s->idle_at = now_us | 1u;
+        } else if (!s->scanning && now_us - s->idle_at >= BT_SRC_CALL_US) {
+            s->idle_at = 0;
+            if (!s->parked) bt_host_call(h);   // headphones switched on wait to be called
         }
         return;
     }
+    s->idle_at = 0;
+    if (h->encrypted && !h->disc_sent) s->parked = false;
     if (!s->up_at) {
         s->up_at = now_us | 1u;
         s->step_at = now_us;

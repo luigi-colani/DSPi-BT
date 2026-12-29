@@ -1664,7 +1664,7 @@ int bt_audio_src_set(const uint8_t *in, uint16_t n) {
         ok = !bt_audio_wifi_hold() && bt_src_connect(h, a, in[7] != 0);
         break;
     }
-    case BT_SRC_OP_DISCONNECT: bt_host_disconnect(h); break;
+    case BT_SRC_OP_DISCONNECT: bt_src_disconnect(h); break;
     case BT_SRC_OP_CLEAR:
         s_src_worst = 0;
         h->src.waits = 0;

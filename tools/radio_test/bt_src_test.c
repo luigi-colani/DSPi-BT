@@ -18,7 +18,7 @@
 #define HANDLE 0x000Bu
 static BtHost g_h;
 static uint32_t g_now;
-static const uint8_t k_hp[6] = { 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC }, k_tv[6] = { 1, 2, 3, 4, 5, 6 };
+static const uint8_t k_hp[6] = { 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12 }, k_tv[6] = { 1, 2, 3, 4, 5, 6 };
 static uint8_t g_key[16], g_bond[6];
 static int g_have_bond, g_new_bonds;
 
@@ -712,6 +712,89 @@ static void t_reconnect(void) {   // g_have_bond is set by the test before
     CHECK(g_h.av.state == BT_AV_STREAMING && g_new_bonds == 1, "paired afresh");
 }
 
+// The link ends as the headphones' doing (switched off, out of reach), not ours.
+static void hp_gone(uint8_t reason) {
+    uint8_t p[4] = { 0 };
+    wr16(p + 1, HANDLE);
+    p[3] = reason;
+    memset(&hp, 0, sizeof hp);
+    hp.mtu = 1005;
+    evt(0x05, p, 4);
+}
+
+static void t_call_again(void) {   // g_have_bond is set by the test before
+    static const uint8_t why[] = { 0x08, 0x13, 0x15 };   // out of reach, their user, their power switch
+    for (unsigned i = 0; i < sizeof why; i++) {
+        boot(5000);
+        run_ms(300);
+        CHECK(g_h.av.state == BT_AV_STREAMING, "playing");
+        hp_gone(why[i]);
+        run_ms(90000);
+        CHECK(!g_h.connected, "away");
+        hp.present = true;
+        run_ms(20000);
+        CHECK(g_h.av.state == BT_AV_STREAMING, "back on after 90 s, fetched again (reason %02X)", why[i]);
+    }
+    boot(5000);   // the DSPi was switched on long before them
+    hp_gone(0x08);
+    boot(5000);
+    hp_gone(0x08);
+    g_pages = 0;
+    run_ms(180000);
+    CHECK(g_pages >= 6 && g_pages <= 20, "called now and then while away (%d pages in 180 s)", g_pages);
+
+    boot(5000);   // the user's Disconnect holds, until the user or the headphones say otherwise
+    run_ms(300);
+    bt_src_disconnect(&g_h);
+    run_ms(200);
+    g_pages = 0;
+    run_ms(60000);
+    CHECK(!g_h.connected && !g_pages, "not called after Disconnect (%d pages)", g_pages);
+    hp.present = false;
+    CHECK(bt_src_connect(&g_h, k_hp, false), "connect");
+    run_ms(5000);
+    memset(&hp, 0, sizeof hp);
+    hp.mtu = 1005;
+    hp.present = true;
+    run_ms(20000);
+    CHECK(g_h.av.state == BT_AV_STREAMING, "Connect while they are off: fetched once they are on");
+
+    boot(5000);   // dropped by the DSPi for a Wi-Fi stream, not by the user
+    run_ms(300);
+    bt_host_disconnect(&g_h);
+    run_ms(200);
+    memset(&hp, 0, sizeof hp);
+    hp.mtu = 1005;
+    hp.present = true;
+    run_ms(20000);
+    CHECK(g_h.av.state == BT_AV_STREAMING, "fetched again after a drop of our own");
+
+    boot(5000);   // they forgot us: asking for ever would not help
+    run_ms(300);
+    hp_gone(0x13);
+    hp.present = hp.forgot = true;
+    g_pages = g_new_bonds = 0;
+    run_ms(90000);
+    CHECK(g_pages == 1 && !g_new_bonds && !g_h.connected, "a refused key is not tried again (%d pages)", g_pages);
+
+    boot(5000);   // not connectable: silent
+    run_ms(300);
+    hp_gone(0x08);
+    bt_host_set_scan(&g_h, 0);
+    g_pages = 0;
+    run_ms(60000);
+    CHECK(!g_pages, "Bluetooth off: no calls");
+
+    boot(5000);   // a search has the radio to itself
+    run_ms(300);
+    hp_gone(0x08);
+    CHECK(bt_src_scan(&g_h, 30), "search");
+    run_ms(200);
+    g_pages = 0;
+    run_ms(30000);
+    CHECK(!g_pages, "no calls during a search");
+}
+
 static void incoming(const uint8_t *addr) {
     uint8_t p[10];
     memcpy(p, addr, 6);
@@ -969,6 +1052,7 @@ int main(int argc, char **argv) {
     t_rate();
     t_questions();
     t_reconnect();
+    t_call_again();
     t_incoming();
     t_refused();
     t_recover();

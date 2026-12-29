@@ -433,6 +433,7 @@ void bt_host_rssi_kick(BtHost *h, uint32_t now_us);
 // Internal, between the bt_*.c files of the host.
 bool bt_host_cmd(BtHost *h, uint16_t op, const uint8_t *p, uint8_t n);
 #ifdef DSPI_BT_SOURCE
+void bt_host_call(BtHost *h);         // pages the first bond once, when connectable and idle
 void bt_host_round_stop(BtHost *h);   // ends a reconnect round, cancelling a page that is out
 #endif
 bool bt_host_secure(BtHost *h);   // true when the link is encrypted; else starts pairing
