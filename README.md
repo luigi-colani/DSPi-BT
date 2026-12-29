@@ -1,5 +1,17 @@
 # DSPi Firmware
 
+> **DSPi-BT 1.1.8: DSPi with Bluetooth output.** This is a fork of the official
+> [WeebLabs DSPi](https://github.com/WeebLabs/DSPi) v1.1.7. It adds one thing: a **Raspberry Pi Pico 2 W** can send a
+> pair of outputs to Bluetooth headphones or a speaker, see
+> [Bluetooth Audio Output](#bluetooth-audio-output-pico-2-w). On other boards, use the official firmware.
+>
+> **Host app:** use the matching DSPi Console 1.1.8 from
+> [luigi-colani/DSPi-Console-BT](https://github.com/luigi-colani/DSPi-Console-BT). The official DSPi Console does not
+> know the headphone commands.
+>
+> **Status:** the sender passes its tests against simulated headphones on a computer, and an earlier prototype of it
+> played to real headphones. Version 1.1.8 itself has not run on a board yet.
+
 **DSPi** transforms a Raspberry Pi Pico or other RP2040/RP2350-based board into a very competent and inexpensive little digital audio processor. It acts as a USB sound card with an onboard DSP engine, allowing you to make use of essential tools like room correction, active crossovers, parametric EQ, time alignment, loudness compensation, headphone crossfeed, limiting and bass enhancement.
 
 It is my hope that the RP2040 and RP2350 will garner a reputation as the "swiss army knife of audio for less than a cup of coffee".
@@ -16,6 +28,7 @@ Feel free to join the [official Discord server](https://discord.gg/RCyqxAQ5xS) f
 - [Hardware Setup](#hardware-setup)
 - [Inputs](#inputs)
 - [Outputs](#outputs)
+  - [Bluetooth Audio Output (Pico 2 W)](#bluetooth-audio-output-pico-2-w)
 - [DSP Features](#dsp-features)
   - [Matrix Mixer](#matrix-mixer)
   - [Parametric Equalization](#parametric-equalization)
@@ -53,6 +66,7 @@ Feel free to join the [official Discord server](https://discord.gg/RCyqxAQ5xS) f
 *   **Multiple Inputs:** Up to four selectable S/PDIF inputs, I2S input (DSPi as clock master, or slaved to an external master), and 8-channel ADAT lightpipe input on RP2350. LG Sound Sync volume and mute can optionally drive the DSPi volume.
 *   **24-bit S/PDIF or I2S Outputs:** Up to four independent stereo output slots (8 channels on RP2350, 4 on RP2040). Each slot can be switched at runtime between S/PDIF and I2S. I2S slots share a common BCK/LRCLK and can optionally produce a 128× or 256× master clock. All slots stay sample-aligned with each other.
 *   **ADAT Output (RP2350):** An 8-channel lightpipe output that mirrors outputs 1-8.
+*   **Bluetooth Audio Output (Pico 2 W):** Sends any one output pair to Bluetooth headphones or a speaker (A2DP, SBC at 44.1 or 48 kHz) while the wired outputs keep playing. The radio can be switched between sending and receiving at runtime.
 *   **Subwoofer PDM Output:** A dedicated mono delta-sigma output that can drive a subwoofer amplifier through a simple RC filter, with no second DAC needed.
 *   **Unified Channel Model:** Every input is a first-class channel with its own preamp, 10-band PEQ and meter. Every output has its own PEQ, crossovers, gain, mute, delay, and limiter.
 *   **Matrix Mixer:** Route any input to any output with per-crosspoint gain and phase invert. 8x9 on RP2350, 2x5 on RP2040.
@@ -91,6 +105,7 @@ Feel free to join the [official Discord server](https://discord.gg/RCyqxAQ5xS) f
 | **S/PDIF Inputs** | 4 selectable | 4 selectable |
 | **I2S Input** | Stereo, master or slave | Up to 8 channels, master or slave |
 | **ADAT Input / Output** | No | 8 channels each |
+| **Bluetooth Output** | No | Pico 2 W, `DSPI_BT_SOURCE` build |
 | **Output Slots** | 2 stereo (each S/PDIF or I2S) | 4 stereo (each S/PDIF or I2S) |
 | **Output Bit Depth** | 24-bit | 24-bit |
 | **PDM Output** | 1 (subwoofer) | 1 (subwoofer) |
@@ -273,6 +288,17 @@ The PDM sub is automatically delay-compensated against the S/PDIF and I2S output
 ### ADAT Output (RP2350)
 
 An 8-channel ADAT lightpipe output that mirrors outputs 1-8, sample-aligned with the S/PDIF and I2S slots. It runs at 44.1 and 48 kHz and suspends itself at 96 kHz.
+
+### Bluetooth Audio Output (Pico 2 W)
+
+Built with `DSPI_BT_SOURCE` (see [Building from Source](#building-from-source)), a Pico 2 W can send one output pair to Bluetooth headphones or a speaker. It uses DSPi's own radio driver, and no BTstack code is included.
+
+*   **Send or receive:** The radio either receives Bluetooth audio, as in the official firmware, or sends it. The direction is switched at runtime and stored. It receives until you change it. While it sends, Bluetooth is not available as an input; if it was the selected input, DSPi changes to USB.
+*   **What is sent:** Any one pair: outputs 1-2, 3-4, 5-6 or 7-8, with the matrix, EQ, crossovers and gain of those outputs, but without their delay. The wired outputs keep playing.
+*   **Sample rate:** SBC at 44.1 or 48 kHz, following the pipeline. At 96 kHz the headphones stay connected and get silence.
+*   **Pairing:** Search, pair, connect, disconnect and forget from DSPi Console, or with `tools/radio/bt_source.py`. One pair of headphones is remembered and reconnects by itself when it is switched on.
+*   **Coming from v1.1.6-bt.1:** That version used BTstack and the `REQ_BT` command, which are both gone. Pair your headphones again.
+*   **Vendor command:** `RADIO.BT_SOURCE` (0x0D60), described in [`Documentation/commands.md`](Documentation/commands.md). Its SET is taken over USB only.
 
 ### DAC Hardware Mute
 
@@ -634,8 +660,8 @@ Ensure you have the following tools installed:
 ### 2. Clone the Repository
 Clone the project recursively to include the Pico SDK and other submodules:
 ```bash
-git clone --recursive https://github.com/WeebLabs/DSPi.git
-cd DSPi
+git clone --recursive https://github.com/luigi-colani/DSPi-BT.git
+cd DSPi-BT
 ```
 
 *If you already cloned without `--recursive`, run:*
@@ -659,6 +685,15 @@ cmake -S firmware -B build-rp2350 -DPICO_PLATFORM=rp2350-arm-s -DPICO_BOARD=pico
 cmake --build build-rp2350 -j
 ```
 *Output:* `build-rp2350/DSPi/DSPi.uf2`
+
+**Option C: Build for the Pico 2 W with Bluetooth output**
+```bash
+git -C firmware/pico-sdk submodule update --init lib/btstack lib/cyw43-driver
+cmake -S firmware -B build-rp2350-bt -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DDSPI_BT_SOURCE=ON \
+      -DDSPI_RADIO_FW_DIR="$PWD/firmware/pico-sdk/lib/cyw43-driver/firmware"
+cmake --build build-rp2350-bt -j
+```
+*Output:* `build-rp2350-bt/DSPi/DSPi.uf2`. The SBC encoder is Bluedroid's (Apache-2.0), taken from the SDK's `btstack` submodule. `DSPI_BT_SOURCE` is off by default.
 
 Optional CMake flags, all off by default, enable bench instrumentation: `DSPI_LOOPBACK` (USB capture of slot 0), `DSPI_CLOCK_DIAG` (clock diagnostics), and `DSPI_LOOP_PROF` (main-loop profiling).
 
