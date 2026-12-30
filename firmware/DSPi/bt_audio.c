@@ -1034,6 +1034,14 @@ bool bt_audio_connected(void) { return s_bt && s_bt->host.connected; }
 bool bt_audio_streaming(void) { return s_bt && PLAYING(&s_bt->host); }
 bool bt_audio_sending(void) { return SENDING(); }
 
+// Media packets are about 19 ms each. One not yet confirmed is on its way; a second one waits for the first.
+uint8_t bt_audio_air(void) {
+    if (!bt_audio_streaming()) return BT_AIR_FREE;
+    const BtHost *h = &s_bt->host;
+    unsigned out = (unsigned)(h->acl_credits_max - h->acl_credits) + (h->aclq_len ? 1u : 0u);
+    return SENDING() && out > 1u ? BT_AIR_BEHIND : BT_AIR_SHARED;
+}
+
 #ifdef DSPI_RADIO_BENCH
 static uint32_t inj_rand(BtInject *j) {
     j->rng ^= j->rng << 13;
