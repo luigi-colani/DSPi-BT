@@ -46,6 +46,7 @@ bool bt_audio_streaming(void);       // AVDTP streaming (the phone sent START), 
 // The air as Bluetooth audio needs it: no stream, one that runs well, or one with packets waiting to go out.
 enum { BT_AIR_FREE = 0, BT_AIR_SHARED, BT_AIR_BEHIND };
 uint8_t bt_audio_air(void);
+bool bt_audio_calling(void);         // sending, and the headphones are being called: a Wi-Fi join waits for the end
 bool bt_audio_sending(void);         // the stored direction is sending (RADIO.BT_SOURCE), streaming or not
 // The input the auto switch would return to, plus one (BT_AUTO_NONE), and RADIO.WL_SOURCES live flags.
 uint8_t bt_audio_auto_ret(void);

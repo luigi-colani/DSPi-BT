@@ -1042,6 +1042,14 @@ uint8_t bt_audio_air(void) {
     return SENDING() && out > 1u ? BT_AIR_BEHIND : BT_AIR_SHARED;
 }
 
+bool bt_audio_calling(void) {
+#ifdef DSPI_BT_SOURCE
+    return s_bt && SENDING() && bt_src_calling(&s_bt->host);
+#else
+    return false;
+#endif
+}
+
 #ifdef DSPI_RADIO_BENCH
 static uint32_t inj_rand(BtInject *j) {
     j->rng ^= j->rng << 13;

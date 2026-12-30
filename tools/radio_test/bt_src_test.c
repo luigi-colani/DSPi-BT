@@ -70,6 +70,7 @@ typedef struct {
 static Hp hp;
 static bool g_inq_no;   // the controller refuses an inquiry
 static int g_rejects, g_neg_io, g_pages, g_inq, g_cmds;
+static bool g_page_quiet, g_boot_hold;   // a page stays unanswered; Wi-Fi joins from the start
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
@@ -317,6 +318,7 @@ static void answer(const uint8_t *c) {
         g_pages++;
         CHECK(p[12] == 0, "stays central");
         cs(op, 0);
+        if (g_page_quiet) break;
         conn_done(p, hp.present && !memcmp(p, k_hp, 6) ? 0 : 0x04);
         break;
     case 0x0409: CHECK(p[6] == 0, "becomes central"); cs(op, 0); conn_done(p, 0); break;
@@ -436,6 +438,7 @@ static void boot(uint32_t now) {
     hp.mtu = 1005;
     g_now = now;
     bt_host_init(&g_h, &o, BT_SCAN_PAGE, 1021, 8);
+    g_h.src.hold = g_boot_hold;
     run_ms(200);
     CHECK(g_h.state == BT_HOST_READY, "host ready");
 }
@@ -749,8 +752,35 @@ static void t_call_again(void) {   // g_have_bond is set by the test before
     g_h.src.hold = true;
     g_pages = 0;
     run_ms(120000);
-    CHECK(!g_pages, "not while Wi-Fi joins (%d pages)", g_pages);
+    CHECK(!g_pages && !bt_src_calling(&g_h), "not while Wi-Fi joins (%d pages)", g_pages);
+    g_page_quiet = true;
     g_h.src.hold = false;
+    run_ms(200);
+    CHECK(g_pages == 1 && bt_src_calling(&g_h), "due once it is over, and in the air until answered (%d pages)", g_pages);
+    conn_done(k_hp, 0x04);
+    CHECK(!bt_src_calling(&g_h), "over with the time-out");
+    g_page_quiet = false;
+    // The calls right after the start, and their repeats, wait as well.
+    g_boot_hold = true;
+    g_pages = 0;
+    boot(5000);
+    hp.present = false;
+    run_ms(20000);
+    CHECK(!g_pages, "started while Wi-Fi joins: no call (%d pages)", g_pages);
+    g_boot_hold = g_h.src.hold = false;
+    run_ms(300);
+    CHECK(g_pages == 1, "then called (%d pages)", g_pages);
+    boot(5000);
+    hp_gone(0x08);                      // lost: paged again and again for a while
+    run_ms(1000);
+    g_h.src.hold = true;
+    g_pages = 0;
+    run_ms(60000);
+    CHECK(!g_pages, "no repeat while Wi-Fi joins (%d pages)", g_pages);
+    g_h.src.hold = false;
+    hp.present = true;
+    run_ms(300);
+    CHECK(g_pages == 1 && g_h.connected, "then fetched (%d pages)", g_pages);
 
     boot(5000);   // the user's Disconnect holds, until the user or the headphones say otherwise
     run_ms(300);

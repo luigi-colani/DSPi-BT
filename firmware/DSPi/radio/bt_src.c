@@ -102,6 +102,10 @@ bool bt_src_may_pair(const BtHost *h, const uint8_t addr[6]) {
     return h->src.user && !memcmp(addr, h->src.target, 6);
 }
 
+bool bt_src_calling(const BtHost *h) {
+    return !h->connected && BT_INI_PH(h->ini) == BT_INI_PAGE && (h->ini & BT_INI_SENT);
+}
+
 void bt_src_scan_failed(BtHost *h) { h->src.scanning = false; }
 
 static bool may_start(const BtHost *h) { return h->src.claim || !h->ops.start_ok || h->ops.start_ok(h->ops.ctx); }

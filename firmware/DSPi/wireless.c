@@ -894,7 +894,7 @@ static RADIO_COLD bool pre_pass(uint32_t t0) {
         if (wifi_scan_busy(&s_radio.scan)) s_scan_until = t0 + SCAN_HOLD_US;
         else if ((int32_t)(t0 - s_scan_until) >= 0) scan_drop();
     }
-    s_radio.wifi.hold = s_ops != 0 || wifi_scan_busy(&s_radio.scan);
+    s_radio.wifi.hold = s_ops != 0 || wifi_scan_busy(&s_radio.scan) || bt_audio_calling();
     store_notify();
 #if defined(DSPI_RADIO_TCP)
     if (s_radio.state == RADIO_STATE_UP && s_tcp.state != TCP_CLOSED && net_tcp_owed(&s_tcp)) {

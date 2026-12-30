@@ -52,7 +52,7 @@ typedef struct {
     bool     parked;                 // not called: the user disconnected them, or they refused our key
     uint32_t up_at;                  // tick time the link was first seen, 0 none
     uint8_t  calls;                  // unanswered calls since the last link or user action, up to BT_SRC_CALLS2
-    bool     hold;                   // Wi-Fi joins a network or starts its own: no call now (bt_audio.c)
+    bool     hold;                   // Wi-Fi joins a network or starts its own: no call now but the user's (bt_audio.c)
     uint32_t idle_at;                // tick time without a link or anything under way since, 0 none
     uint8_t  reopen;                 // the audio channels start over: 1 to close, 2 closed and to open
     uint32_t asked;                  // the rate last asked for by a reconfigure: once until the rates agree again
@@ -84,6 +84,7 @@ typedef struct {
 // before the controller has come up: bt_host_init() would drop it.
 bool bt_src_scan(struct BtHost *h, uint8_t len);              // 1 to 30, 1.28 s units
 bool bt_src_connect(struct BtHost *h, const uint8_t addr[6], bool repair);
+bool bt_src_calling(const struct BtHost *h);                  // a page is in the air: up to 3.2 s, Wi-Fi hears little
 void bt_src_disconnect(struct BtHost *h);                     // and they are not called until connected again
 
 // One main-loop pass at pipeline rate hz: encodes at most one SBC frame, or queues at most one packet. True

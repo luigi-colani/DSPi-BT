@@ -402,6 +402,9 @@ static void round_start(BtHost *h) {
 #ifdef WL_SHARE_WIFI_STREAMS
     if (h->scan & BT_SCAN_HELD) return;
 #endif
+#ifdef DSPI_BT_SOURCE
+    if (BT_IS_SRC(h) && h->src.hold) return;   // bt_src_tick() calls them later
+#endif
     if (h->state == BT_HOST_READY && (h->scan & BT_SCAN_PAGE) && !h->connected && !h->ini) bt_host_ini(h, BT_INI(BT_INI_PAGE, 0));
 }
 
@@ -424,6 +427,9 @@ void bt_host_tick(BtHost *h, uint32_t now_us) {
     if (BT_IS_SRC(h)) bt_src_tick(h, now_us);
 #endif
     if (BT_INI_PH(h->ini) != BT_INI_WAIT || (int32_t)(now_us - h->retry_at) < 0) return;
+#ifdef DSPI_BT_SOURCE
+    if (BT_IS_SRC(h) && h->src.hold) return;
+#endif
     h->retry |= BT_RETRY_OUT;
     bt_host_ini(h, BT_INI(BT_INI_PAGE, h->retry & BT_INI_ARG));
 }
