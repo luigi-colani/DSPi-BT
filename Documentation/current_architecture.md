@@ -4213,7 +4213,20 @@ Phase 0 of `Documentation/Features/wifi_bluetooth/bluetooth_aac_plan.md` was a b
 ### Bluetooth coexistence switch
 *Last updated: 2026-12-11 (new). Confirmed on a Pico W: mode 4 within seconds of a stream starting, and 30 s of SBC at 333 kbit/s with Wi-Fi joined had no gaps and 16 of 1,293 packets over 20 ms late. Mode 1 returned within about two seconds of the phone suspending the stream. The RP2350 build is not yet confirmed on hardware.*
 
-**What it does.** While an A2DP stream plays, the radio's `btc_mode` iovar (Wi-Fi and Bluetooth coexistence) is 4. At every other time it is 1, the value the radio's NVRAM sets at boot. Both platforms, shipping builds included. "Playing" is the AVDTP state, `BT_AV_STREAMING`, read through `bt_audio_streaming()`. It is set when the phone's START is accepted, before the playout is ready, so it differs from `bt_audio_locked()`.
+**What it does.** While a phone's A2DP stream plays to the device, the radio's `btc_mode` iovar (Wi-Fi and Bluetooth coexistence) is 4. At every other time it is 1, the value the radio's NVRAM sets at boot. Both platforms, shipping builds included. "Playing" is the AVDTP state, `BT_AV_STREAMING`, read through `bt_audio_streaming()`. It is set when the phone's START is accepted, before the playout is ready, so it differs from `bt_audio_locked()`.
+
+**Sending uses mode 0 (2026-12-30).** With the Bluetooth output (`DSPI_BT_SOURCE`) mode 4 used to follow our own stream as well. On a Pico 2 W sending SBC (48 kHz, bitpool 53, 54 packets/s) at -66 dBm Wi-Fi, received Wi-Fi frames fell from about 16 a second to a few a minute, the DHCP lease ran out unrenewed and the join was lost; it came back by itself when the headphones were switched off. `wl_share_btc_mode()` now returns 0 (no arbitration) while sending. Measured with a bench build, the mode switched live during one stream, 5 pings/s, turns of 5 to 12 s:
+
+| `btc_mode` | Samples skipped, per turn | Wi-Fi |
+|---|---|---|
+| 0 | 0 % in 7 of 7 | 219 of 222 pings; then 50 s with a control session: 718 of 718 reads, 252 of 253 pings, 0 skipped |
+| 1 | 0 %, 32 %, 0 %, 33 % (and about 30 % over a whole earlier stream) | up |
+| 2 | 0 %, 32 %, 29 % | up |
+| 3 | 0 % (one turn) | 14 of 35 pings |
+| 4 | 0 % (one turn) | 0 of 34 pings, join lost |
+| 5 | 0 %, 22 %, 0 % | up |
+
+Why modes 1, 2 and 5 are clean in some turns and not in others is not known. The user heard no gaps in mode 0. Confirmed the same day with the plain build, where the switch sets mode 0 itself: 0 samples skipped since the stream started, 238 of 240 pings, 734 of 734 control reads in 50 s. Not measured: other headphones, greater distance, and heavy Wi-Fi traffic (VBAN or AirPlay) beside the stream.
 
 **Why.** On a Pico W with Wi-Fi joined and mode 1, a phone halved its AAC bitrate and 12 % of media packets arrived over 20 ms late. Mode 4 kept the full bitrate with no Bluetooth loss and cut the late arrivals tenfold. Wi-Fi stayed usable up to 50 pings/s but starved under a flood, so mode 4 is held only while a stream plays. The measurements are the two coexistence tables in `Documentation/Features/wifi_bluetooth/bluetooth_aac_plan.md`.
 

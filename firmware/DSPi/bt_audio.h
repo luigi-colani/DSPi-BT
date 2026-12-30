@@ -43,6 +43,7 @@ void bt_audio_le_config(bool on);
 BtHost *bt_audio_le_host(void);       // the host while an LE central is connected, else NULL
 bool bt_audio_connected(void);       // a phone holds the ACL link
 bool bt_audio_streaming(void);       // AVDTP streaming (the phone sent START), whether or not playout is ready
+bool bt_audio_sending(void);         // the stored direction is sending (RADIO.BT_SOURCE), streaming or not
 // The input the auto switch would return to, plus one (BT_AUTO_NONE), and RADIO.WL_SOURCES live flags.
 uint8_t bt_audio_auto_ret(void);
 uint8_t bt_audio_wl_live(void);

@@ -171,6 +171,14 @@ static void start_tests(void) {
     CHECK(wl_share_bt_start_ok(ap_playing), "AirPlay stopped: the phone may start");
 }
 
+// The radio's coexistence mode: Bluetooth first (4) only for a stream coming in.
+static void btc_tests(void) {
+    CHECK(wl_share_btc_mode(false, false) == 1, "no stream: shared");
+    CHECK(wl_share_btc_mode(true, false) == 4, "a phone plays to us: Bluetooth first");
+    CHECK(wl_share_btc_mode(true, true) == 0, "we play to headphones: no arbitration, 4 starves Wi-Fi and 1 breaks the sound");
+    CHECK(wl_share_btc_mode(false, true) == 1, "sending, no stream yet: shared");
+}
+
 // Idle AirPlay (selected, no stream) never holds Bluetooth off: an auto switch can take the input, and
 // AirPlay's lease and advertisement end with it.
 static void selected_tests(void) {
@@ -314,6 +322,7 @@ int main(int argc, char **argv) {
     ble_tests();
     auto_tests();
     start_tests();
+    btc_tests();
     selected_tests();
     pause_tests();
     drop_tests();

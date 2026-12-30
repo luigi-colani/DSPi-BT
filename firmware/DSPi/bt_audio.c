@@ -1032,6 +1032,7 @@ BtHost *bt_audio_le_host(void) { return s_bt && s_bt->host.le_conn ? &s_bt->host
 
 bool bt_audio_connected(void) { return s_bt && s_bt->host.connected; }
 bool bt_audio_streaming(void) { return s_bt && PLAYING(&s_bt->host); }
+bool bt_audio_sending(void) { return SENDING(); }
 
 #ifdef DSPI_RADIO_BENCH
 static uint32_t inj_rand(BtInject *j) {
