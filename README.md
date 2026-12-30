@@ -298,7 +298,7 @@ Built with `DSPI_BT_SOURCE` (see [Building from Source](#building-from-source)),
 *   **Sample rate:** SBC at 44.1 or 48 kHz, following the pipeline. At 96 kHz the headphones stay connected and get silence.
 *   **Pairing:** Search, pair, connect, disconnect and forget from DSPi Console, or with `tools/radio/bt_source.py`. One pair of headphones is remembered and reconnects by itself when it is switched on.
 *   **Coming from v1.1.6-bt.1:** That version used BTstack and the `REQ_BT` command, which are both gone. Pair your headphones again.
-*   **Vendor command:** `RADIO.BT_SOURCE` (0x0D60), described in [`Documentation/commands.md`](Documentation/commands.md). Its SET is taken over USB only.
+*   **Vendor command:** `RADIO.BT_SOURCE` (0x0D60), described in [`Documentation/commands.md`](Documentation/commands.md). Its SET is taken over USB and Wi-Fi.
 
 ### DAC Hardware Mute
 
