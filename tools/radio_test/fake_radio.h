@@ -119,6 +119,9 @@ typedef struct FakeRadio {
     uint8_t channel;
     int32_t rssi;
     bool unassociated;      // GET_BSSID refused, as when not associated
+    uint8_t ev_if;          // interface of the events queued (1: the DSPi's own network)
+    uint32_t assoc;         // answers WLC_GET_ASSOCLIST: how many devices are in it
+    uint8_t eth_if;         // interface of the last data frame the host sent
     bool stall_pending;
     bool zero_len_pending;
     FakeFrame *q;

@@ -20,7 +20,13 @@
 #define BT_SRC_STEP_US      3000000u // Suspend or Reconfigure unanswered this long: the audio channels start over
 #define BT_SRC_IDLE_US      5000000u // connected without a stream, nothing under way: started or set up again
 #define BT_SRC_TRIES        5u       // so often, then the headphones or the user must act
-#define BT_SRC_CALL_US      10000000u // no link and nothing under way: the headphones are called this long after the last call
+// No link and nothing under way: the headphones are called this long after the last call. A call (3.2 s) takes the air
+// from Wi-Fi, so headphones that stay away are called less often. Most call us themselves once switched on.
+#define BT_SRC_CALL_US      10000000u // the first BT_SRC_CALLS times
+#define BT_SRC_CALL2_US     30000000u // up to BT_SRC_CALLS2
+#define BT_SRC_CALL3_US     60000000u
+#define BT_SRC_CALLS        6u
+#define BT_SRC_CALLS2       20u
 #define BT_SRC_KICK_US      1500000u // headphones that connect but open nothing: we drive after this
 
 struct BtHost;
@@ -45,6 +51,8 @@ typedef struct {
     uint8_t  target[6];
     bool     parked;                 // not called: the user disconnected them, or they refused our key
     uint32_t up_at;                  // tick time the link was first seen, 0 none
+    uint8_t  calls;                  // unanswered calls since the last link or user action, up to BT_SRC_CALLS2
+    bool     hold;                   // Wi-Fi joins a network or starts its own: no call now (bt_audio.c)
     uint32_t idle_at;                // tick time without a link or anything under way since, 0 none
     uint8_t  reopen;                 // the audio channels start over: 1 to close, 2 closed and to open
     uint32_t asked;                  // the rate last asked for by a reconfigure: once until the rates agree again

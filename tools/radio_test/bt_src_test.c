@@ -732,7 +732,7 @@ static void t_call_again(void) {   // g_have_bond is set by the test before
         run_ms(90000);
         CHECK(!g_h.connected, "away");
         hp.present = true;
-        run_ms(20000);
+        run_ms(35000);   // after a minute they are called every 30 s
         CHECK(g_h.av.state == BT_AV_STREAMING, "back on after 90 s, fetched again (reason %02X)", why[i]);
     }
     boot(5000);   // the DSPi was switched on long before them
@@ -741,7 +741,16 @@ static void t_call_again(void) {   // g_have_bond is set by the test before
     hp_gone(0x08);
     g_pages = 0;
     run_ms(180000);
-    CHECK(g_pages >= 6 && g_pages <= 20, "called now and then while away (%d pages in 180 s)", g_pages);
+    CHECK(g_pages >= 6 && g_pages <= 10, "called now and then while away (%d pages in 180 s)", g_pages);
+    run_ms(600000);
+    g_pages = 0;
+    run_ms(600000);
+    CHECK(g_pages >= 8 && g_pages <= 10, "about once a minute later on (%d pages in 10 min)", g_pages);
+    g_h.src.hold = true;
+    g_pages = 0;
+    run_ms(120000);
+    CHECK(!g_pages, "not while Wi-Fi joins (%d pages)", g_pages);
+    g_h.src.hold = false;
 
     boot(5000);   // the user's Disconnect holds, until the user or the headphones say otherwise
     run_ms(300);

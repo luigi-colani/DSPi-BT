@@ -1359,6 +1359,12 @@ void bt_audio_poll(bool busy) {
     if (s_sel) play_poll(s_sel);
     if (!s_bt) lease_take();
     reach_sync(s_bt);
+#ifdef DSPI_BT_SOURCE
+    s_bt->host.src.hold = s_rb->wifi.state == WIFI_ST_JOINING;   // a call now would drown the access point's handshake
+#ifdef DSPI_RADIO_AP
+    s_bt->host.src.hold |= s_rb->ap.state == WIFI_AP_LEAVING || s_rb->ap.state == WIFI_AP_STARTING;
+#endif
+#endif
     bt_host_tick(&s_bt->host, time_us_32());
     bt_host_rssi_kick(&s_bt->host, time_us_32());
     auto_switch(&s_bt->host);
