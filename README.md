@@ -545,6 +545,10 @@ A Pico W or Pico 2 W can be controlled without a USB cable. Both ways are off at
 
 **Web console (Pico 2 W).** While Wi-Fi control is on, DSPi serves a complete console to any browser in the network. Open `http://` and the device's address, or its name, for example `http://dspi-1a2b.local` (the last four digits of its network address). It needs no other computer and no internet, but it does not work with a control key yet. Firmware updates still need DSPi Console and USB.
 
+<img src="Images/web_console_desktop.png" alt="The web console in a desktop browser: response graph, spectrum and equaliser bands" width="100%">
+
+<img src="Images/web_console_phone_eq.png" alt="The web console on a phone: response graph and spectrum of all channels" width="32%"> <img src="Images/web_console_phone_band.png" alt="The web console on a phone: editing one band of the equaliser" width="32%"> <img src="Images/web_console_phone_tube.png" alt="The web console on a phone: the tube modeller" width="32%">
+
 **Own network (Pico 2 W).** Without a router, DSPi can span a Wi-Fi network of its own, encrypted with WPA2. Its name and password are shown in DSPi Console, with codes for a phone to scan. Every device makes its own password. Phones that join are shown a welcome page that leads to the web console at `http://192.168.4.1`. The own network takes the place of the home network, never both, and is off again after a power cycle. As an option it starts by itself when the home network has been missing for 90 seconds.
 
 ---
