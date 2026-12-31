@@ -75,6 +75,10 @@ void pipeline_clear_soft_mute_request(void);
 // not merely armed.
 bool pipeline_mute_is_silent(void);
 
+// True while the outputs' common gain is zero, for whatever reason: a mute, a volume at its bottom, a preset
+// change. As of the last packet processed.
+bool pipeline_output_is_silent(void);
+
 // Force the envelope (and the per-packet ramp's starting value) to zero.  For
 // the case where no producer is running: the envelope only advances when a
 // packet is processed, so elapsed time alone can never complete a fade.

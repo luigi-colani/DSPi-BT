@@ -31,8 +31,11 @@ BT_BOTH_INLINE bool bt_both_restart(bool in0, bool out0, bool le0, bool in, bool
 // the formats when it connects, and switching the output makes it connect again.
 BT_BOTH_INLINE bool bt_both_aptx(bool stored, bool out) { return stored && !out; }
 // Whether web files wait for the headphones' packets. in_air: packets queued or on their way, kept: in the send reserve.
-// With a phone playing too, two on their way are the normal case, and waiting for them stopped page loads.
-BT_BOTH_INLINE bool bt_both_behind(bool phone, unsigned in_air, unsigned kept) { return phone ? kept != 0 || in_air > 2u : in_air + kept > 1u; }
+// With a phone playing too, two on their way are the normal case, and waiting for them stopped page loads. heard: not
+// silence. While nothing is heard nothing waits: a page took over 40 s beside a connected phone that did not play.
+BT_BOTH_INLINE bool bt_both_behind(bool heard, bool phone, unsigned in_air, unsigned kept) {
+    return heard && (phone ? kept != 0 || in_air > 2u : in_air + kept > 1u);
+}
 
 // ---- pairings ----
 

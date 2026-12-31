@@ -1198,7 +1198,8 @@ uint8_t bt_audio_air(void) {
     bool phone = PLAYING(&s_bt->host);
     if (s_bt->duo.hp && PLAYING(h)) {
         unsigned air = (unsigned)(h->acl_credits_max - h->acl_credits) + (h->aclq_len ? 1u : 0u);
-        if (bt_both_behind(phone, air, h->src.rsv.count)) return BT_AIR_BEHIND;
+        bool heard = !h->src.quiet && !pipeline_output_is_silent();
+        if (bt_both_behind(heard, phone, air, h->src.rsv.count)) return BT_AIR_BEHIND;
         if (phone) return BT_AIR_BOTH;
     }
 #endif

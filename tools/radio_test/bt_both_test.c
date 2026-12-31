@@ -141,9 +141,12 @@ static void t_aptx(void) {
 
 // When web files wait for the audio. The headphones' queue holds two packets most of the time while a phone plays.
 static void t_behind(void) {
-    CHECK(!bt_both_behind(false, 1, 0) && bt_both_behind(false, 2, 0) && bt_both_behind(false, 1, 1), "headphones alone: a second packet waits");
-    CHECK(!bt_both_behind(true, 2, 0), "a phone plays too: two on their way are normal");
-    CHECK(bt_both_behind(true, 3, 0) && bt_both_behind(true, 0, 1), "a third, or one kept in the reserve, is not");
+    CHECK(!bt_both_behind(true, false, 1, 0) && bt_both_behind(true, false, 2, 0) && bt_both_behind(true, false, 1, 1), "headphones alone: a second packet waits");
+    CHECK(!bt_both_behind(true, true, 2, 0), "a phone plays too: two on their way are normal");
+    CHECK(bt_both_behind(true, true, 3, 0) && bt_both_behind(true, true, 0, 1), "a third, or one kept in the reserve, is not");
+    // A phone connected but not playing, or a muted DSPi: a gap in silence is no gap, and waiting for it stopped page loads.
+    for (unsigned n = 0; n < 8; n++)
+        CHECK(!bt_both_behind(false, false, n, 0) && !bt_both_behind(false, true, n, 0) && !bt_both_behind(false, false, 0, n) && !bt_both_behind(false, true, 0, n), "silence never holds a page back (%u)", n);
 }
 
 #define S 1000000u

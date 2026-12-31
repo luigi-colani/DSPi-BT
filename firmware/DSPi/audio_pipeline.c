@@ -225,6 +225,14 @@ bool pipeline_mute_is_silent(void) {
     return preset_mute_smooth_gain <= 0.0f;
 }
 
+bool pipeline_output_is_silent(void) {
+#if PICO_RP2350
+    return vol_mul_master_prev == 0.0f;
+#else
+    return vol_mul_master_prev_q15 == 0;
+#endif
+}
+
 void pipeline_latch_mute_silence(void) {
     // Pin both the envelope and the per-packet ramp's starting value at zero.
     // Wall-clock time cannot advance the envelope (it only moves when a packet
