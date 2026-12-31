@@ -1,12 +1,12 @@
 # DSPi Firmware
 
-> **DSPi-BT 1.1.10: DSPi with Bluetooth output.** This is a fork of the official
+> **DSPi-BT 1.1.11: DSPi with Bluetooth output.** This is a fork of the official
 > [WeebLabs DSPi](https://github.com/WeebLabs/DSPi) v1.1.7. On a **Raspberry Pi Pico 2 W** it can send a pair of outputs
 > to Bluetooth headphones or a speaker, also while a phone plays to it over Bluetooth, see
 > [Bluetooth Audio Output](#bluetooth-audio-output-pico-2-w). It also serves a web console and can span its own Wi-Fi
 > network. On other boards, use the official firmware.
 >
-> **Host app:** use the matching DSPi Console 1.1.10 from
+> **Host app:** use the matching DSPi Console 1.1.11 from
 > [luigi-colani/DSPi-Console-BT](https://github.com/luigi-colani/DSPi-Console-BT). The official DSPi Console does not
 > know the headphone commands.
 >

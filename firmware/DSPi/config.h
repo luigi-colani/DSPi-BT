@@ -188,7 +188,7 @@ typedef struct __attribute__((packed)) {
 // Documentation/Features/firmware_versioning_spec.md.
 #define FW_VERSION_MAJOR            1
 #define FW_VERSION_MINOR            1
-#define FW_VERSION_PATCH            10
+#define FW_VERSION_PATCH            11
 #define FW_VERSION_PACKED           ((FW_VERSION_MAJOR << 8) | (FW_VERSION_MINOR << 4) | FW_VERSION_PATCH)
 
 // Pre-release ordinal: 0 = final release, 1..255 = beta N of this patch.  Betas
