@@ -266,15 +266,15 @@ void ctrl_radio_web_init(RadioBoot *rb) {
     web_srv_config(&s_web, s_cw.enabled);
 }
 
-bool ctrl_radio_web_step(RadioBoot *rb) {
+bool ctrl_radio_web_step(RadioBoot *rb, uint32_t now) {
     WebCtx c = { { &rb->net, &rb->svc }, { 0, 0, { 0 } }, false };
     uint16_t n;
     if (!radio_eth_tx_buf(&rb->svc)) return false;   // the reply is built there
-    const uint8_t *m = web_srv_req(&s_web, &c.to, &n);
+    const uint8_t *m = web_srv_req(&s_web, now, &c.to, &n);
     if (!m) return false;
     CtrlAddr from = c.to;
     ctrl_wire_rx(&s_cw, &k_web_ops, &c, &from, false, m, n);
-    web_srv_req_done(&s_web, &from);
+    web_srv_req_done(&s_web, now, &from);
     return true;
 }
 

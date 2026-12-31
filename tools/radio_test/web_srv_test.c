@@ -177,7 +177,7 @@ static void run(void) {
         CHECK(sent == (S.tx_eth_len != 0), "true exactly with a segment built");
         if (!capture()) {
             uint32_t a = web_srv_next_us(&W, now_us);
-            CHECK(a != now_us || web_srv_req(&W, &(CtrlAddr){ 0 }, &(uint16_t){ 0 }), "nothing sent, so nothing was due");
+            CHECK(a != now_us || web_srv_req(&W, now_us, &(CtrlAddr){ 0 }, &(uint16_t){ 0 }), "nothing sent, so nothing was due");
             return;
         }
         for (int i = 0; i < PEERS; i++) {
@@ -427,6 +427,111 @@ static uint32_t ws_frame(uint8_t *o, uint8_t op, const uint8_t *d, uint16_t n) {
     return h + 4 + n;
 }
 
+// Beside Bluetooth audio requests have a pace too: a console that starts asks for some eighty things one after the
+// other, and their answers took all the air.
+static void test_ask_pace(void) {
+    setup();
+    open_ws(0, 46100);
+    open_ws(1, 46101);
+    web_srv_pace(&W, 20000);
+    uint8_t f[64], msg[20] = { CTRL_WIRE_SYNC };
+    CtrlAddr a;
+    uint16_t n = 0;
+    uint32_t t0 = now_us;
+    for (int k = 0; k < 20; k++) {
+        say(k & 1, f, ws_frame(f, 2, msg, sizeof msg));
+        uint32_t at = web_srv_next_us(&W, now_us);
+        CHECK(at - now_us <= 20000, "the next request is due in time");
+        if (k) CHECK(at != now_us && !web_srv_req(&W, now_us, &a, &n), "not at once, from whichever page");
+        if (at != now_us) tick(at - now_us);
+        CHECK(web_srv_next_us(&W, now_us) == now_us && web_srv_req(&W, now_us, &a, &n) && n == sizeof msg, "then it is offered");
+        web_srv_send(&W, &a, msg, sizeof msg);
+        web_srv_req_done(&W, now_us, &a);
+        run();
+    }
+    CHECK(now_us - t0 >= 19 * 20000 && now_us - t0 < 25 * 20000, "twenty at the pace set (%u us)", now_us - t0);
+    say(0, f, ws_frame(f, 2, msg, sizeof msg));
+    CHECK(!web_srv_req(&W, now_us, &a, &n), "one waits");
+    web_srv_pace(&W, 0);
+    CHECK(web_srv_next_us(&W, now_us) == now_us && web_srv_req(&W, now_us, &a, &n), "the music ends: at once");
+    web_srv_req_done(&W, now_us, &a);
+    web_srv_pace(&W, 20000);
+    tick(30000);
+    say(0, f, ws_frame(f, 2, msg, sizeof msg));
+    CHECK(web_srv_req(&W, now_us, &a, &n), "a single one after a rest does not wait");
+}
+
+// While sound waits for the headphones requests wait as well, but none longer than WEB_ASK_MAX_US: headphones out
+// of range must not stop the console.
+static void test_ask_hold(void) {
+    setup();
+    open_ws(0, 46150);
+    web_srv_pace(&W, 20000);
+    uint8_t f[64], msg[20] = { CTRL_WIRE_SYNC };
+    CtrlAddr a;
+    uint16_t n = 0;
+    uint32_t fl = ws_frame(f, 2, msg, sizeof msg);
+    say(0, f, fl);
+    CHECK(web_srv_req(&W, now_us, &a, &n), "the first");
+    web_srv_req_done(&W, now_us, &a);
+    say(0, f, fl);
+    tick(19000);
+    web_srv_hold(&W, now_us + 40000);   // behind for a moment
+    tick(39000);
+    CHECK(!web_srv_req(&W, now_us, &a, &n) && web_srv_next_us(&W, now_us) != now_us, "held past its pace");
+    tick(1100);
+    CHECK(web_srv_req(&W, now_us, &a, &n) && web_srv_next_us(&W, now_us) == now_us, "then it is offered");
+    for (int k = 0; k < 5; k++) {   // behind all the time, as wireless.c says it: at each pass, before the requests
+        web_srv_req_done(&W, now_us, &a);
+        say(0, f, fl);
+        uint32_t t0 = now_us;
+        while (now_us - t0 < 1000000) {
+            web_srv_hold(&W, now_us + 40000);
+            if (web_srv_req(&W, now_us, &a, &n)) break;
+            uint32_t at = web_srv_next_us(&W, now_us);
+            tick(at - now_us > 0 && at - now_us < 40000 ? at - now_us : 1000);
+        }
+        CHECK(now_us - t0 >= WEB_ASK_MAX_US - 1000 && now_us - t0 <= WEB_ASK_MAX_US + 2000, "answered all the same (%u us)", now_us - t0);
+    }
+    web_srv_req_done(&W, now_us, &a);
+    tick(3000000);   // nothing asked for a while, then one while behind
+    say(0, f, fl);
+    web_srv_hold(&W, now_us + 40000);
+    CHECK(web_srv_req(&W, now_us, &a, &n), "one after a rest does not wait");
+    web_srv_req_done(&W, now_us, &a);
+    web_srv_hold(&W, now_us + 40000);
+    web_srv_pace(&W, 0);
+    say(0, f, fl);
+    CHECK(web_srv_req(&W, now_us, &a, &n), "nor does any without music");
+}
+
+// The clock wraps after 71 minutes. What was sent last before a long rest holds nothing back after it.
+static void test_pace_rest(void) {
+    static const uint32_t rest_min[] = { 1, 30, 37, 50, 70, 72 };
+    for (unsigned k = 0; k < sizeof rest_min / sizeof rest_min[0]; k++) {
+        setup();
+        web_srv_pace(&W, 10000);
+        open_ws(0, 46200);
+        uint8_t f[64], msg[20] = { CTRL_WIRE_SYNC };
+        CtrlAddr a;
+        uint16_t n = 0;
+        say(0, f, ws_frame(f, 2, msg, sizeof msg));
+        CHECK(web_srv_req(&W, now_us, &a, &n), "the first request");
+        web_srv_req_done(&W, now_us, &a);
+        web_srv_hold(&W, now_us + 40000);
+        hang_up(0);
+        set_now(now_us + rest_min[k] * 60000000u);
+        web_srv_drop(&W);
+        open_ws(1, 46201);
+        say(1, f, ws_frame(f, 2, msg, sizeof msg));
+        CHECK(web_srv_req(&W, now_us, &a, &n), "a request after %u minutes", rest_min[k]);
+        open_peer(2, 46202);
+        say_s(2, "GET / HTTP/1.1\r\n" HOST "\r\n");
+        for (int i = 0; i < 3000 && !P[2].fin; i++) tick(1000);
+        CHECK(P[2].fin && P[2].n == body_at(2) + sizeof page, "the page after %u minutes (%u bytes)", rest_min[k], P[2].n);
+    }
+}
+
 static void test_ws(void) {
     setup();
     open_ws(0, 46000);
@@ -435,19 +540,19 @@ static void test_ws(void) {
     msg[0] = CTRL_WIRE_SYNC;
     CtrlAddr a;
     uint16_t n = 0;
-    CHECK(!web_srv_req(&W, &a, &n), "nothing asked yet");
+    CHECK(!web_srv_req(&W, now_us, &a, &n), "nothing asked yet");
     static const uint16_t sizes[] = { 1, 20, 125, 126, 300, 527, 528, 532 };
     for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
         uint32_t fl = ws_frame(f, 2, msg, sizes[k]);
         say(0, f, fl);
-        const uint8_t *q = web_srv_req(&W, &a, &n);
+        const uint8_t *q = web_srv_req(&W, now_us, &a, &n);
         CHECK(q && n == sizes[k] && memcmp(q, msg, n) == 0 && web_addr(&a), "a request of %u bytes", sizes[k]);
         CHECK(P[0].wnd == 0, "nothing more is taken meanwhile");
         CHECK(web_srv_next_us(&W, now_us) == now_us, "and it is due");
         P[0].n = 0;
         CHECK(web_srv_room(&W, &a) && web_srv_send(&W, &a, msg, sizes[k]), "answered");
-        web_srv_req_done(&W, &a);
-        CHECK(!web_srv_req(&W, &a, &n), "once");
+        web_srv_req_done(&W, now_us, &a);
+        CHECK(!web_srv_req(&W, now_us, &a, &n), "once");
         run();
         uint32_t h = sizes[k] < 126 ? 2 : 4;
         CHECK(P[0].n == h + sizes[k] && P[0].rx[0] == 0x82 && !memcmp(P[0].rx + h, msg, sizes[k]), "the answer's frame");
@@ -464,20 +569,20 @@ static void test_ws(void) {
     fl += ws_frame(f + fl, 2, msg, 20);
     for (uint32_t i = 0; i < fl; i++) say(0, f + i, 1);
     CHECK(P[0].n == 5 && P[0].rx[0] == 0x8A && !memcmp(P[0].rx + 2, "abc", 3), "ping is answered");
-    CHECK(web_srv_req(&W, &a, &n) && n == 20, "the request behind it is there");
-    web_srv_req_done(&W, &a);
+    CHECK(web_srv_req(&W, now_us, &a, &n) && n == 20, "the request behind it is there");
+    web_srv_req_done(&W, now_us, &a);
     // A full send buffer holds a request back instead of losing its answer.
     P[0].open = false;   // no acknowledgements
     int sent = 0;
     while (web_srv_send(&W, &a, msg, 532)) sent++;
     CHECK(sent == 2 && !web_srv_room(&W, &a), "two answers fill the buffer (%d)", sent);
     say(0, f, ws_frame(f, 2, msg, 20));
-    CHECK(!web_srv_req(&W, &a, &n), "a request waits for room");
+    CHECK(!web_srv_req(&W, now_us, &a, &n), "a request waits for room");
     P[0].open = true;
     P[0].segs = 1;
     for (int i = 0; i < 20; i++) tick(300000);
-    CHECK(web_srv_req(&W, &a, &n) && n == 20, "and is offered once there is");
-    web_srv_req_done(&W, &a);
+    CHECK(web_srv_req(&W, now_us, &a, &n) && n == 20, "and is offered once there is");
+    web_srv_req_done(&W, now_us, &a);
     // Closing.
     P[0].n = 0;
     say(0, f, ws_frame(f, 8, NULL, 0));
@@ -490,7 +595,7 @@ static void test_ws(void) {
     open_ws(0, 46001);
     say(0, f, ws_frame(f, 2, msg, 20));
     CtrlAddr b;
-    CHECK(web_srv_req(&W, &b, &n) && b.port != a.port, "a new WebSocket is a new client");
+    CHECK(web_srv_req(&W, now_us, &b, &n) && b.port != a.port, "a new WebSocket is a new client");
     raw(P[0].port, 80, P[0].seq, P[0].ack, F_RST | F_ACK, NULL, 0);
     CHECK(closed_n == 2, "a reset ends it too");
     // Too many.
@@ -557,11 +662,11 @@ static void fuzz(unsigned long rounds) {
         for (int k = 0; k < PEERS; k++) if (P[k].open && !P[k].rst) P[k].seq = P[k].una, raw(P[k].port, 80, P[k].seq, P[k].ack, F_ACK, NULL, 0), P[k].n = 0;
         CtrlAddr a;
         uint16_t n;
-        const uint8_t *q = web_srv_req(&W, &a, &n);
+        const uint8_t *q = web_srv_req(&W, now_us, &a, &n);
         if (q) {
             CHECK(n >= 1 && n <= WEB_MSG_MAX && q[0] == CTRL_WIRE_SYNC, "a request in bounds");
             web_srv_send(&W, &a, q, n);
-            web_srv_req_done(&W, &a);
+            web_srv_req_done(&W, now_us, &a);
         }
         set_now(now_us + rand32() % 40000);
     }
@@ -634,6 +739,9 @@ int main(int argc, char **argv) {
     test_guests();
     test_many();
     test_pace();
+    test_ask_pace();
+    test_ask_hold();
+    test_pace_rest();
     test_ws();
     fuzz(rounds);
     fake_free(&F);

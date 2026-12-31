@@ -65,9 +65,9 @@
 #define TCP_TICK_LATE_US    10000u    // past this a busy pass serves TCP timers too
 #define LED_AFTER_US        40u       // a pass that has run this long leaves a blink for a later one
 #define LED_DEFER_MAX_US    100000u   // ...but never for longer than this
-#define WEB_PACE_US         10000u    // web files beside Bluetooth audio: two segments this often, a page in about 3 s
+#define WEB_PACE_US         10000u    // web files beside Bluetooth audio: two segments this often, a page in about 3 s; requests: one
 #define WEB_PACE_BOTH_US    20000u    // ...with a phone playing to us as well: half of that
-#define WEB_HOLD_US         40000u    // ...and none for this long while audio packets wait for the air
+#define WEB_HOLD_US         40000u    // ...and none for this long while audio packets wait for the air, requests included
 #define COEX_RETRY_US       1000000u  // a failed btc_mode write is tried again this much later
 
 // Settings writes waiting for the main loop (wireless_store_take / _write).
@@ -759,12 +759,12 @@ static RADIO_COLD bool web_due(uint32_t now) { return web_next(now) == now; }
 // One control request or one segment. True when it did either, which ends the pass.
 static RADIO_COLD bool web_pass(uint32_t t0) {
     uint8_t air = bt_audio_air();   // music first: at full speed a page load takes all the air Bluetooth needs
-    web_srv_pace(ctrl_radio_web(), air == BT_AIR_FREE ? 0u : air == BT_AIR_BOTH ? WEB_PACE_BOTH_US : WEB_PACE_US);
+    web_srv_pace(ctrl_radio_web(), air == BT_AIR_FREE ? 0u : air == BT_AIR_SHARED ? WEB_PACE_US : WEB_PACE_BOTH_US);
     if (air == BT_AIR_BEHIND) {
         web_srv_hold(ctrl_radio_web(), t0 + WEB_HOLD_US);
         wireless_web_holds++;
     }
-    bool did = ctrl_radio_web_step(&s_radio) || web_srv_poll(ctrl_radio_web(), &s_radio.svc, t0);
+    bool did = ctrl_radio_web_step(&s_radio, t0) || web_srv_poll(ctrl_radio_web(), &s_radio.svc, t0);
     s_web_open = web_srv_open(ctrl_radio_web());
     return did;
 }

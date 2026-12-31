@@ -19,6 +19,8 @@
 #define WEB_HEAD_MAX  8192u       // a longer request head is refused
 #define WEB_HEAD_US   10000000u   // a request not complete in this long: the connection is reset
 #define WEB_SPARE_US  1000000u    // a connection that asked nothing for this long gives way to a new one
+#define WEB_ASK_MAX_US 200000u    // a hold keeps a request back no longer than this after the one before
+#define WEB_PACE_MAX_US 1000000u  // the longest pace and hold: what is further ahead is from before a rest
 
 // Files. Every body is gzip data in flash, sent with Content-Encoding: gzip.
 enum { WEB_F_PAGE = 0, WEB_F_HEADPHONES, WEB_F_WELCOME, WEB_FILES };
@@ -79,6 +81,7 @@ typedef struct WebSrv {
     uint8_t  rr;                // the connection polled first
     uint16_t gen;
     uint32_t pace_us, file_at;  // file data: at most two segments per pace_us, the next ones at file_at
+    uint32_t ask_at, asked_at;  // paced: the next request is offered then; when the last one was answered
     WebStats st;
     WebConn  c[WEB_CONNS];
 } WebSrv;
@@ -86,10 +89,11 @@ typedef struct WebSrv {
 // Installs itself in front of the TCP hook already on n. Off until web_srv_config().
 void web_srv_init(WebSrv *w, NetIf *n, const WebOps *ops, void *ctx);
 void web_srv_config(WebSrv *w, bool on);
-// Slows files down to two segments per us (0: as fast as they are acknowledged), so that a page being
-// loaded leaves the radio to Bluetooth. WebSocket messages are never held back.
+// Leaves the radio to Bluetooth: files go out two segments per us, and requests are answered one per us
+// (0: as fast as they come). What goes out unasked, notifications and telemetry, is never held back.
 void web_srv_pace(WebSrv *w, uint32_t us);
-void web_srv_hold(WebSrv *w, uint32_t until);   // paced only: no file data before then
+// Paced only: no file data before then, and no request, that one at most WEB_ASK_MAX_US after the last.
+void web_srv_hold(WebSrv *w, uint32_t until);
 // Radio restart: every connection ends, nothing is sent.
 void web_srv_drop(WebSrv *w);
 bool web_srv_open(const WebSrv *w);     // any connection exists
@@ -101,8 +105,8 @@ uint32_t web_srv_next_us(const WebSrv *w, uint32_t now);
 // A WebSocket's address in ctrl_wire: 0.0.0.x, which no network peer can have, and its gen as the port.
 static inline bool web_addr(const CtrlAddr *a) { return a->ip && a->ip <= WEB_CONNS; }
 // A whole control request that can be answered now: its message and sender. NULL when none waits.
-const uint8_t *web_srv_req(WebSrv *w, CtrlAddr *from, uint16_t *len);
-void web_srv_req_done(WebSrv *w, const CtrlAddr *from);
+const uint8_t *web_srv_req(WebSrv *w, uint32_t now, CtrlAddr *from, uint16_t *len);
+void web_srv_req_done(WebSrv *w, uint32_t now, const CtrlAddr *from);
 bool web_srv_live(const WebSrv *w, const CtrlAddr *to);
 bool web_srv_room(const WebSrv *w, const CtrlAddr *to);   // a message of WEB_MSG_MAX bytes fits
 bool web_srv_send(WebSrv *w, const CtrlAddr *to, const uint8_t *msg, uint16_t len);

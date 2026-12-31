@@ -15,6 +15,8 @@ enum { WEB_R_NONE = 0, WEB_R_PAGE, WEB_R_HEADPHONES, WEB_R_DEVICES, WEB_R_WS, WE
 #define WS_PONG  10u
 
 static bool later(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
+// Paced, and the time is still ahead. One further ahead than any pace is a leftover from before a rest: the clock wraps.
+static bool held(const WebSrv *w, uint32_t now, uint32_t until) { return w->pace_us && until - now - 1u < WEB_PACE_MAX_US; }
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 
 // ---- text into the send buffer ----
@@ -575,7 +577,10 @@ void web_srv_drop(WebSrv *w) {
 }
 
 void web_srv_pace(WebSrv *w, uint32_t us) { w->pace_us = us; }
-void web_srv_hold(WebSrv *w, uint32_t until) { w->file_at = until; }
+void web_srv_hold(WebSrv *w, uint32_t until) {
+    w->file_at = until;
+    w->ask_at = until - w->asked_at < WEB_ASK_MAX_US ? until : w->asked_at + WEB_ASK_MAX_US;
+}
 
 bool web_srv_open(const WebSrv *w) {
     for (unsigned i = 0; i < WEB_CONNS; i++)
@@ -591,7 +596,7 @@ static bool pump_ready(const WebConn *c) {
     return room >= (c->w->pace_us ? 2u * NET_TCP_MSS : NET_TCP_MSS) || room >= c->left;
 }
 static bool pump_due(const WebConn *c, uint32_t now) {
-    return pump_ready(c) && (!c->w->pace_us || later(now, c->w->file_at));
+    return pump_ready(c) && !held(c->w, now, c->w->file_at);
 }
 
 static void pump(WebConn *c, uint32_t now) {
@@ -630,16 +635,18 @@ bool web_srv_poll(WebSrv *w, struct RadioSvc *s, uint32_t now) {
 static bool can_answer(const WebConn *c) {
     return c->mode == WEB_M_WS && c->req_len && net_tcp_tx_free(&c->t) >= WEB_MSG_MAX + 4u;
 }
+static bool ask_due(const WebConn *c, uint32_t now) { return can_answer(c) && !held(c->w, now, c->w->ask_at); }
 
 uint32_t web_srv_next_us(const WebSrv *w, uint32_t now) {
     uint32_t at = now + NET_TCP_IDLE_US;
     for (unsigned i = 0; i < WEB_CONNS; i++) {
         const WebConn *c = &w->c[i];
         if (c->t.state == TCP_CLOSED) continue;
-        if (pump_due(c, now) || can_answer(c) || head_late(c, now)) return now;
+        if (pump_due(c, now) || ask_due(c, now) || head_late(c, now)) return now;
         uint32_t t = net_tcp_next_us(&c->t, now);
         if ((int32_t)(t - at) < 0) at = t;
         if (pump_ready(c) && (int32_t)(w->file_at - at) < 0) at = w->file_at;
+        if (can_answer(c) && (int32_t)(w->ask_at - at) < 0) at = w->ask_at;
         if (c->t.state == TCP_ESTABLISHED && c->mode == WEB_M_HEAD && (int32_t)(c->t_open + WEB_HEAD_US - at) < 0)
             at = c->t_open + WEB_HEAD_US;
     }
@@ -654,10 +661,10 @@ static WebConn *conn_of(const WebSrv *w, const CtrlAddr *a) {
     return c->mode == WEB_M_WS && c->gen == a->port && c->t.state != TCP_CLOSED ? (WebConn *)(uintptr_t)c : NULL;
 }
 
-const uint8_t *web_srv_req(WebSrv *w, CtrlAddr *from, uint16_t *len) {
+const uint8_t *web_srv_req(WebSrv *w, uint32_t now, CtrlAddr *from, uint16_t *len) {
     for (unsigned k = 0; k < WEB_CONNS; k++) {
         WebConn *c = &w->c[(w->rr + k) % WEB_CONNS];
-        if (!can_answer(c)) continue;
+        if (!ask_due(c, now)) continue;
         *from = addr_of(c);
         *len = c->req_len;
         return c->u.rx + c->req_at;
@@ -665,7 +672,9 @@ const uint8_t *web_srv_req(WebSrv *w, CtrlAddr *from, uint16_t *len) {
     return NULL;
 }
 
-void web_srv_req_done(WebSrv *w, const CtrlAddr *from) {
+void web_srv_req_done(WebSrv *w, uint32_t now, const CtrlAddr *from) {
+    w->asked_at = now;
+    w->ask_at = now + w->pace_us;
     WebConn *c = conn_of(w, from);
     if (c) c->req_len = 0;
 }

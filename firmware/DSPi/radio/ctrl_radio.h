@@ -18,7 +18,7 @@ void ctrl_radio_init(RadioBoot *rb);
 WebSrv *ctrl_radio_web(void);
 void ctrl_radio_web_init(RadioBoot *rb);   // after the TCP hook it stands in front of
 // Answers one waiting WebSocket request; true when it did, which ends the pass.
-bool ctrl_radio_web_step(RadioBoot *rb);
+bool ctrl_radio_web_step(RadioBoot *rb, uint32_t now);
 #endif
 // The holder's address for the readouts; a WebSocket's real one.
 void ctrl_radio_peer(uint32_t *ip, uint16_t *port);
