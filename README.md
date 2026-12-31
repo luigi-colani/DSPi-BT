@@ -1,12 +1,12 @@
 # DSPi Firmware
 
-> **DSPi-BT 1.1.11: DSPi with Bluetooth output, Access point and web console.** This is a fork of the official
+> **DSPi-BT 1.1.12: DSPi with Bluetooth output, Access point and web console.** This is a fork of the official
 > [WeebLabs DSPi](https://github.com/WeebLabs/DSPi) v1.1.7. On a **Raspberry Pi Pico 2 W** it can send a pair of outputs
 > to Bluetooth headphones or a speaker, also while a phone plays to it over Bluetooth, see
 > [Bluetooth Audio Output](#bluetooth-audio-output-pico-2-w). It also serves a web console and can span its own Wi-Fi
 > network. On other boards, use the official firmware.
 >
-> **Host app:** use the matching DSPi Console 1.1.11 from
+> **Host app:** use the matching DSPi Console 1.1.12 from
 > [luigi-colani/DSPi-Console-BT](https://github.com/luigi-colani/DSPi-Console-BT). The official DSPi Console does not
 > know the headphone commands.
 >
@@ -545,7 +545,7 @@ A Pico W or Pico 2 W can be controlled without a USB cable. Both ways are off at
 
 **Web console (Pico 2 W).** While Wi-Fi control is on, DSPi serves a complete console to any browser in the network. Open `http://` and the device's address, or its name, for example `http://dspi-1a2b.local` (the last four digits of its network address). It needs no other computer and no internet, but it does not work with a control key yet. Firmware updates still need DSPi Console and USB.
 
-> **Loading is slow while music plays over Bluetooth, on purpose.** Wi-Fi and Bluetooth share one radio, and a page loading at full speed makes gaps in the music. So while Bluetooth audio plays, the DSPi sends the page in small pieces and answers its first questions with short pauses. With a phone playing to the DSPi and headphones connected, the page takes about 10 to 15 seconds to load and usually about 2 seconds, at times 4 to 7, to start; without music, about one second in all. Once the browser has the page, opening it again skips most of the loading.
+> **Loading is slow while music plays over Bluetooth, on purpose.** Wi-Fi and Bluetooth share one radio, and a page loading at full speed makes gaps in the music. So while Bluetooth audio plays, the DSPi sends the page in small pieces and answers its first questions with short pauses. With a phone playing to the DSPi and headphones connected, the page takes about 10 to 15 seconds to load and usually about 2 seconds, at times 4 to 7, to start. While the headphones get only silence, because the DSPi is muted or the phone is not playing, the page takes about 3 to 5 seconds. Without Bluetooth audio, about one second in all. Once the browser has the page, opening it again skips most of the loading.
 
 <img src="Images/web_console_desktop.png" alt="The web console in a desktop browser: response graph, spectrum and equaliser bands" width="100%">
 
