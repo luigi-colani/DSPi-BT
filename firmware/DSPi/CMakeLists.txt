@@ -239,7 +239,7 @@ option(DSPI_AIRPLAY "Build the AirPlay receiver (RADIO.AIRPLAY_*) and the VBAN i
 # DSPI_WEB: the web console served over Wi-Fi ("Web console server"). Page and headphone list are gzip files
 # made by the DSPi_Web_Console project (npm run pack); about 440 KB of flash, so RP2350 only by default.
 option(DSPI_WEB "Serve the web console from the DSPi; radio builds only" ${DSPI_AIRPLAY_DEFAULT})
-set(DSPI_WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web" CACHE PATH "Directory with page.gz and headphones.gz")
+set(DSPI_WEB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web" CACHE PATH "Directory with page.gz, headphones.gz and welcome.gz")
 set(DSPI_RADIO_FW_DIR "$ENV{HOME}/.pico-sdk/sdk/2.2.0/lib/cyw43-driver/firmware" CACHE PATH
     "cyw43-driver firmware directory the radio blobs are extracted from")
 if (DSPI_RADIO_BENCH AND NOT DSPI_RADIO)
@@ -332,7 +332,7 @@ if (DSPI_RADIO)
         message(STATUS "DSPI_AIRPLAY is OFF: no AirPlay code, key or bench in this image")
     endif()
     if (DSPI_WEB)
-        set(WEB_FILES ${DSPI_WEB_DIR}/page.gz ${DSPI_WEB_DIR}/headphones.gz)
+        set(WEB_FILES ${DSPI_WEB_DIR}/page.gz ${DSPI_WEB_DIR}/headphones.gz ${DSPI_WEB_DIR}/welcome.gz)
         foreach(f ${WEB_FILES})
             if (NOT EXISTS "${f}")
                 message(FATAL_ERROR "DSPI_WEB is ON but ${f} does not exist; make it with \"npm run pack\" in "
@@ -364,10 +364,10 @@ else()
     message(STATUS "DSPI_RADIO is OFF: no AirPlay in this image, whatever DSPI_AIRPLAY says")
 endif()
 
-# DSPI_BT_SOURCE: one output pair to Bluetooth headphones (A2DP source, radio/bt_src.h and bt_tap.h),
-# switched at run time against the Bluetooth input (RADIO.BT_SOURCE).
+# DSPI_BT_SOURCE: one output pair to Bluetooth headphones (A2DP source, radio/bt_src.h and bt_tap.h), beside the
+# Bluetooth input: two hosts on one controller (DSPI_BT_DUO, radio/bt_duo.h), each switched by itself (RADIO.BT_SOURCE).
 # The encoder is Bluedroid's (Apache-2.0) from the SDK's btstack submodule; no BTstack code is built.
-option(DSPI_BT_SOURCE "Send an output pair to Bluetooth headphones, switchable against the Bluetooth input; needs DSPI_RADIO on RP2350" OFF)
+option(DSPI_BT_SOURCE "Send an output pair to Bluetooth headphones, beside the Bluetooth input; needs DSPI_RADIO on RP2350" OFF)
 if (DSPI_BT_SOURCE)
     if (NOT DSPI_RADIO OR PICO_PLATFORM STREQUAL "rp2040")
         message(FATAL_ERROR "DSPI_BT_SOURCE needs DSPI_RADIO on RP2350")
@@ -376,11 +376,11 @@ if (DSPI_BT_SOURCE)
     set(SBC_ENC_SOURCES sbc_analysis.c sbc_dct.c sbc_dct_coeffs.c sbc_enc_bit_alloc_mono.c sbc_enc_bit_alloc_ste.c
                         sbc_enc_coeffs.c sbc_encoder.c sbc_packing.c)
     list(TRANSFORM SBC_ENC_SOURCES PREPEND ${SBC_ENC_DIR}/srce/)
-    target_sources(DSPi PRIVATE radio/bt_src.c radio/bt_tap.c radio/sbc_enc.c ${SBC_ENC_SOURCES})
+    target_sources(DSPi PRIVATE radio/bt_src.c radio/bt_duo.c radio/bt_rsv.c radio/bt_tap.c radio/sbc_enc.c ${SBC_ENC_SOURCES})
     # Its quantizer relies on wrapping signed arithmetic.
     set_source_files_properties(${SBC_ENC_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2;-fwrapv;-w")
     target_include_directories(DSPi PRIVATE ${SBC_ENC_DIR}/include)
-    target_compile_definitions(DSPi PRIVATE DSPI_BT_SOURCE=1)
+    target_compile_definitions(DSPi PRIVATE DSPI_BT_SOURCE=1 DSPI_BT_DUO=1)
 endif()
 
 # DSPI_VBAN_PROBE (bench measurement): VBAN arrival statistics on UDP 6980, read through DIAG.VBAN_PROBE.

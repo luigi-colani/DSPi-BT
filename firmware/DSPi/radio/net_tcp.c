@@ -19,6 +19,8 @@ enum { TF_ACK = 0x01, TF_FINQ = 0x02, TF_FINSENT = 0x04, TF_RSTQ = 0x08, TF_TIME
        TF_PROBE = 0x20, TF_QUIET = 0x40 };
 
 #define SEQ_LT(a, b)  ((int32_t)((a) - (b)) < 0)
+uint16_t net_tcp_resent;
+
 #define RTO_INIT_MS   ((uint16_t)(NET_TCP_RTO_US / 1000u))
 #define RTO_MAX_MS    (NET_TCP_RTO_MAX_US / 1000u)
 
@@ -283,6 +285,7 @@ bool net_tcp_poll(NetTcp *t, NetIf *n, RadioSvc *s, uint32_t now) {
             } else {
                 // Back to the oldest unacknowledged byte; a FIN in flight goes out again too.
                 t->st.retransmits++;
+                net_tcp_resent++;
                 bool fin_lost = (t->flags & TF_FINSENT) && t->nxt != t->una;
                 t->nxt = t->state == TCP_SYN_RCVD ? t->iss : t->una;
                 if (fin_lost) {

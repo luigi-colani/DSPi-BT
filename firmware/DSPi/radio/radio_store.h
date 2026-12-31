@@ -104,6 +104,7 @@ void radio_store_forget(RadioStoreRec *r, bool all);
 
 // Bond slot bytes: address (HCI order), link key, key type, u16 sequence (0: empty slot), volume.
 enum { RADIO_BOND_ADDR = 0, RADIO_BOND_KEY = 6, RADIO_BOND_TYPE = 22, RADIO_BOND_SEQ = 23, RADIO_BOND_VOL = 25 };
+// Paired devices; the headphones the output sends to are not counted.
 unsigned radio_store_bond_count(const RadioStoreRec *r);
 // Stores a new pairing in the slot of the same address, else an empty slot, else the slot with the
 // lowest sequence (the oldest pairing; a reconnect does not refresh it). Sets sequence and volume.
@@ -114,7 +115,7 @@ bool radio_store_src_choose(RadioStoreRec *r, const uint8_t addr[6]);
 // Forgets the headphones addr: their bond and the choice. Every other bond stays.
 void radio_store_src_forget(RadioStoreRec *r, const uint8_t addr[6]);
 #endif
-// Every bond slot back to zero, keys included. Returns true when the record changed.
+// Every bond slot back to zero, keys included, but for the headphones the output sends to. Returns true when the record changed.
 bool radio_store_forget_bonds(RadioStoreRec *r);
 
 #endif // RADIO_STORE_H

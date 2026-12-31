@@ -587,7 +587,7 @@ static VcResult radio_bt_aptx_config_get(VcCtx *c) {
     const RadioStoreRec *r = wireless_store();
     uint16_t q = wireless_bt_aptx_pending();
     vc_out_u8(c, 0, r && r->bt_aptx_off ? 0u : 1u);
-    vc_out_u8(c, 1, q ? 1u : 0u);
+    vc_out_u8(c, 1, (uint8_t)((q ? 1u : 0u) | (bt_audio_send_on() ? 2u : 0u)));
     vc_out_u8(c, 2, (uint8_t)q);
     return VC_OK;
 }
@@ -608,7 +608,7 @@ static VcResult radio_bt_remote_set(VcCtx *c) {
 
 #ifdef DSPI_BT_SOURCE
 static VcResult radio_bt_source_get(VcCtx *c) {
-    if (c->addr > BT_SRC_GET_CONFIG) return VC_ERR_ADDRESS;
+    if (c->addr > BT_SRC_GET_BOTH) return VC_ERR_ADDRESS;
     if (wireless_present()) bt_audio_src_get(c->out, c->addr);
     return VC_OK;
 }

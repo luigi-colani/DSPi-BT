@@ -111,7 +111,11 @@ static uint32_t cpu0_load_q8 = 0;         // EMA in Q8 fixed point (0-25600 = 0-
 #if DSPI_RADIO
 // Main-loop work outside the packet meter, Q8 percent, summed before the one rounding.
 static inline uint32_t cpu0_shares_q8(void) {
+#ifdef DSPI_BT_SOURCE
+    return ((uint32_t)spdif_decode_cpu_pct << 8) + bt_audio_cpu_q8 + bt_src_cpu_q8 + wireless_cpu_q8;
+#else
     return ((uint32_t)spdif_decode_cpu_pct << 8) + bt_audio_cpu_q8 + wireless_cpu_q8;
+#endif
 }
 
 void cpu0_load_idle_publish(void) {

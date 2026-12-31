@@ -331,7 +331,7 @@ static void test_devices(void) {
     a = 1;
     CHECK(ask(3, D_INFORM, t_ip(192, 168, 4, 4), 0, 0, &a) == D_ACK && a == 0, "information only");
 
-    // Names are refused at once, the question repeated.
+    // Every name is ours: the question repeated, then our address, to be kept by nobody.
     static uint8_t f[700];
     uint8_t mac[6] = { 0x02, 0, 0, 0, 0, 3 }, *q = f + 42;
     static const uint8_t dq[] = { 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 3, 'w', 'w', 'w', 2, 'a', 'b', 0, 0, 1, 0, 1,
@@ -340,9 +340,40 @@ static void test_devices(void) {
     g_n = 0;
     fake_queue_eth(&F, f, t_udp(f, RB.mac, mac, t_ip(192, 168, 4, 4), AP_IP, 5000, 53, sizeof dq));
     run_us(3000);
-    CHECK(g_n >= 42 + 24 && t_udp_valid(g_f, g_n) && t_get16(g_f + 38) == 8 + 24 && t_get16(g_f + 36) == 5000 &&
-          g_f[42] == 0x12 && g_f[44] == 0x81 && g_f[45] == 5 && t_get16(g_f + 46) == 1 && t_get16(g_f + 52) == 0 &&
-          !memcmp(g_f + 54, dq + 12, 12) && !memcmp(g_f, mac, 6), "names are refused, not ignored");
+    static const uint8_t rr[] = { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 192, 168, 4, 1 };
+    CHECK(g_n >= 42 + 40 && t_udp_valid(g_f, g_n) && t_get16(g_f + 38) == 8 + 40 && t_get16(g_f + 36) == 5000 &&
+          g_f[42] == 0x12 && g_f[44] == 0x85 && g_f[45] == 0x80 && t_get16(g_f + 46) == 1 && t_get16(g_f + 48) == 1 && t_get16(g_f + 52) == 0 &&
+          !memcmp(g_f + 54, dq + 12, 12) && !memcmp(g_f + 66, rr, sizeof rr) && !memcmp(g_f, mac, 6), "every name is our address");
+    q[21] = 28;                    // AAAA: a name we know, without one of those
+    g_n = 0;
+    fake_queue_eth(&F, f, t_udp(f, RB.mac, mac, t_ip(192, 168, 4, 4), AP_IP, 5000, 53, sizeof dq));
+    run_us(3000);
+    CHECK(g_n >= 42 + 24 && t_udp_valid(g_f, g_n) && t_get16(g_f + 38) == 8 + 24 && g_f[45] == 0x80 && t_get16(g_f + 48) == 0, "no IPv6 one");
+    memset(q + 12, 0, 300);        // the longest name there is, and one longer than allowed
+    for (int over = 0; over < 2; over++) {
+        int at = 12;
+        for (int left = over ? 5 : 4; left; left--, at += 62) q[at] = 61, memset(q + at + 1, 'x', 61);
+        if (!over) q[at] = 5, memset(q + at + 1, 'y', 5), at += 6;
+        q[at++] = 0;
+        t_put16(q + at, 1);
+        t_put16(q + at + 2, 1);
+        at += 4;
+        g_n = 0;
+        fake_queue_eth(&F, f, t_udp(f, RB.mac, mac, t_ip(192, 168, 4, 4), AP_IP, 5000, 53, (uint16_t)at));
+        run_us(3000);
+        CHECK(over ? g_n == 0 : g_n >= 42 + at + 16 && t_udp_valid(g_f, g_n) && !memcmp(g_f + 42 + at, rr, sizeof rr), "name of %d bytes", at - 16);
+    }
+    // Who went on from the welcome page stays so while it keeps its place.
+    CHECK(dhcps_guest(&RB.dhcps, mac, false) == 1 && dhcps_guest(&RB.dhcps, mac, true) == 2 && dhcps_guest(&RB.dhcps, mac, false) == 2, "went on");
+    CHECK(ask(3, D_REQUEST, t_ip(192, 168, 4, 4), 0, 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, mac, false) == 2, "still after renewing");
+    ask(3, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
+    CHECK(dhcps_guest(&RB.dhcps, mac, true) == 1, "gone: unknown");
+    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, false) == 2, "back again: known");
+    ask(3, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
+    uint8_t m40[6] = { 0x02, 0, 0, 0, 0, 40 };
+    CHECK(ask(40, D_REQUEST, 0, t_ip(192, 168, 4, 4), 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, m40, false) == 1, "another one in its place is new");
+    ask(40, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
+    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, false) == 1, "and then it is new too");
     // Everything else goes on to the receiver behind, and ping works.
     g_udp = 0;
     fake_queue_eth(&F, f, t_udp(f, RB.mac, mac, t_ip(192, 168, 4, 4), AP_IP, 5000, 43715, 20));

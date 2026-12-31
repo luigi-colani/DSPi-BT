@@ -233,12 +233,13 @@ static const CtrlWireOps k_web_ops = {
     op_session_reset, op_web_tx_buf, op_web_tx_send, op_now, op_peek, op_telem_live, NULL,
 };
 
-extern const uint8_t web_page[], web_page_end[], web_list[], web_list_end[];   // web_blob.S
+extern const uint8_t web_page[], web_page_end[], web_list[], web_list_end[], web_hello[], web_hello_end[];   // web_blob.S
 
 static WebFile web_file(void *ctx, uint8_t id) {
     (void)ctx;
     WebFile f = { web_page, (uint32_t)(web_page_end - web_page) };
     if (id == WEB_F_HEADPHONES) f = (WebFile){ web_list, (uint32_t)(web_list_end - web_list) };
+    if (id == WEB_F_WELCOME) f = (WebFile){ web_hello, (uint32_t)(web_hello_end - web_hello) };
     return f;
 }
 static void web_about(void *ctx, uint8_t out[CTRL_WIRE_DISCOVER_LEN]) {
@@ -249,11 +250,19 @@ static void web_closed(void *ctx, const CtrlAddr *a) {
     (void)ctx;
     ctrl_wire_drop_addr(&s_cw, &k_ops, a, CW_TE_LINK);
 }
-static const WebOps k_web = { web_file, web_about, web_closed };
+#if defined(DSPI_RADIO_AP)
+static uint8_t web_guest(void *ctx, const uint8_t mac[6], bool meet) {
+    RadioBoot *rb = ctx;
+    return rb->ap.state == WIFI_AP_UP ? dhcps_guest(&rb->dhcps, mac, meet) : 0u;
+}
+#else
+#define web_guest NULL
+#endif
+static const WebOps k_web = { web_file, web_about, web_closed, web_guest };
 
 WebSrv *ctrl_radio_web(void) { return &s_web; }
 void ctrl_radio_web_init(RadioBoot *rb) {
-    web_srv_init(&s_web, &rb->net, &k_web, NULL);
+    web_srv_init(&s_web, &rb->net, &k_web, rb);
     web_srv_config(&s_web, s_cw.enabled);
 }
 

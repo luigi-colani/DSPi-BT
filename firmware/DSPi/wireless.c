@@ -7,6 +7,7 @@
 #include "status_led.h"
 #include "audio_pipeline.h"
 #include "bt_audio.h"
+#include "radio/radio_watch.h"
 #include "radio/wl_share.h"
 #include "radio/radio_id.h"
 #include "radio/radio_pio_bus.h"
@@ -65,6 +66,7 @@
 #define LED_AFTER_US        40u       // a pass that has run this long leaves a blink for a later one
 #define LED_DEFER_MAX_US    100000u   // ...but never for longer than this
 #define WEB_PACE_US         10000u    // web files beside Bluetooth audio: two segments this often, a page in about 3 s
+#define WEB_PACE_BOTH_US    20000u    // ...with a phone playing to us as well: half of that
 #define WEB_HOLD_US         40000u    // ...and none for this long while audio packets wait for the air
 #define COEX_RETRY_US       1000000u  // a failed btc_mode write is tried again this much later
 
@@ -126,6 +128,7 @@ uint32_t         wireless_passes;
 volatile uint16_t wireless_cpu_q8;
 uint32_t         wireless_cpu_win_us;
 static uint32_t  s_cpu_us;            // wireless_poll() time in the open window
+uint16_t         wireless_web_holds;  // times web files waited for the headphones (BT_SOURCE GET 10; wraps)
 static bool      s_inited;            // flash writes at boot precede wireless_init()
 static bool      s_led_on;
 static bool      s_led_pending;       // our gpioout ioctl is in flight
@@ -756,8 +759,11 @@ static RADIO_COLD bool web_due(uint32_t now) { return web_next(now) == now; }
 // One control request or one segment. True when it did either, which ends the pass.
 static RADIO_COLD bool web_pass(uint32_t t0) {
     uint8_t air = bt_audio_air();   // music first: at full speed a page load takes all the air Bluetooth needs
-    web_srv_pace(ctrl_radio_web(), air == BT_AIR_FREE ? 0u : WEB_PACE_US);
-    if (air == BT_AIR_BEHIND) web_srv_hold(ctrl_radio_web(), t0 + WEB_HOLD_US);
+    web_srv_pace(ctrl_radio_web(), air == BT_AIR_FREE ? 0u : air == BT_AIR_BOTH ? WEB_PACE_BOTH_US : WEB_PACE_US);
+    if (air == BT_AIR_BEHIND) {
+        web_srv_hold(ctrl_radio_web(), t0 + WEB_HOLD_US);
+        wireless_web_holds++;
+    }
     bool did = ctrl_radio_web_step(&s_radio) || web_srv_poll(ctrl_radio_web(), &s_radio.svc, t0);
     s_web_open = web_srv_open(ctrl_radio_web());
     return did;
@@ -911,7 +917,20 @@ static RADIO_COLD bool pre_pass(uint32_t t0) {
     return false;
 }
 
+// A radio chip that no longer answers is restarted ("Radio watchdog" in current_architecture.md).
+static RADIO_COLD bool watch_pass(uint32_t t0) {
+    static RadioWatch w;
+    static const uint8_t k_st[] = { [RADIO_STATE_OFF] = RADIO_WATCH_OFF, [RADIO_STATE_BOOTING] = RADIO_WATCH_BOOTING,
+                                    [RADIO_STATE_UP] = RADIO_WATCH_UP, [RADIO_STATE_ERROR] = RADIO_WATCH_ERROR };
+    const RadioSvcStats *s = &s_radio.svc.stats;
+    if (!radio_watch(&w, t0, (RadioWatchState)k_st[s_radio.state], s->f2_rx, s_radio.bus.status_errors, s->ioctl_timeouts)) return false;
+    bt_audio_radio_lost();
+    wireless_restart(false);
+    return true;
+}
+
 static RADIO_COLD void boot_pass(uint32_t t0) {
+    if (watch_pass(t0)) return;
     if (radio_boot_poll(&s_radio) != RADIO_STATE_UP) return;
     s_up_since_us = time_us_64();
     s_led_on = true;              // the boot's last gpioout lit it
@@ -957,7 +976,13 @@ static void name_follow(void) {
 #endif
 }
 
-// btc_mode 4 while A2DP comes in, 0 while it goes out, else 1 ("Bluetooth coexistence switch" in current_architecture.md).
+// Whether the radio holds the btc_mode it should (a bench pin counts): our stream to headphones starts only then.
+bool wireless_coex_settled(void) {
+    return (s_coex & COEX_PIN) || s_coex_btc == wl_share_btc_mode(bt_audio_streaming(), bt_audio_send_on());
+}
+
+// btc_mode 4 while A2DP comes in, 0 while Bluetooth is set to go out, else 1 ("Bluetooth coexistence switch" in
+// current_architecture.md).
 // Only one ioctl is in flight: this starts on an idle engine and takes back only its own reply.
 static RADIO_COLD void coex_poll(uint32_t now) {
     RadioSvc *s = &s_radio.svc;
@@ -973,10 +998,13 @@ static RADIO_COLD void coex_poll(uint32_t now) {
         s_coex &= (uint8_t)~COEX_PENDING;
     }
     if ((s_coex & COEX_BACKOFF) && (int32_t)(now - s_coex_retry_us) >= 0) s_coex &= (uint8_t)~COEX_BACKOFF;
-    uint8_t want = wl_share_btc_mode(bt_audio_streaming(), bt_audio_sending());
+    uint8_t want = wl_share_btc_mode(bt_audio_streaming(), bt_audio_send_on());
     // Owed keeps tail_due() true, so a write held off by another user's ioctl goes on the next pass.
     s_coex &= (uint8_t)~COEX_OWED;
     if (want == s_coex_btc || (s_coex & (COEX_BACKOFF | COEX_PIN))) return;
+#ifdef DSPI_BT_SOURCE
+    if (bt_ctl_resets(&s_radio.bt)) return;   // a stream of the last lease may still run there: the next pass that brings the LED
+#endif
     s_coex |= COEX_OWED;
     if (!radio_ioctl_idle(s) || radio_svc_pause_running(s) || !radio_svc_spare_credit(s)) return;
     uint32_t v = want;
@@ -989,6 +1017,7 @@ static RADIO_COLD void coex_poll(uint32_t now) {
 static RADIO_COLD void tail_pass(uint32_t t0, uint32_t xfers, uint8_t what, const PassSnap *snap) {
     bool all = (what & TAIL_ALL) != 0, again = false;
     if (all) {
+        if (watch_pass(t0)) return;
         led_heartbeat(t0, s_radio.bus.transfers != xfers || time_us_32() - t0 >= LED_AFTER_US);
         coex_poll(t0);
         BTP(btp_mark(BTP_P_LED);)
@@ -1203,7 +1232,9 @@ uint8_t wireless_wifi_forget(uint8_t scope) {
         if (!s_inited) return VC_ERR_UNSUPPORTED;
         const RadioStoreRec *r = wireless_store();
         if (!(s_ops & OP_BOND) && !(r && radio_store_bond_count(r))) return VC_OK;   // nothing to forget: no write
-        s_ops &= (uint16_t)~OP_BOND;
+#ifndef DSPI_BT_SOURCE
+        s_ops &= (uint16_t)~OP_BOND;   // else it may be the headphones', which stay
+#endif
         return queue_op(OP_FORGET_BT);
     }
     // Forgetting everything supersedes the settings queued before it.
@@ -1234,14 +1265,6 @@ bool wireless_store_take(void) {
         if (input_source_change_pending ? is_wireless(pending_input_source) : on) input_source_queue(to, INPUT_REQ_HAND);
         if (on) return false;
     }
-#ifdef DSPI_BT_SOURCE
-    if ((s_ops & OP_BT_SRC) && bt_audio_src_wants_send()) {   // sending ends the Bluetooth input: it leaves first
-        const bool on = active_input_source == INPUT_SOURCE_BLUETOOTH;
-        if (input_source_change_pending ? pending_input_source == INPUT_SOURCE_BLUETOOTH : on)
-            input_source_queue(INPUT_SOURCE_USB, INPUT_REQ_HAND);
-        if (on) return false;
-    }
-#endif
     if (s_ops & OP_COMMIT) {
         scan_drop();   // the flash owner takes the whole region
         return transient_region_radio_to_flash();
@@ -1298,10 +1321,13 @@ void wireless_store_write(void) {
     if (ops & OP_BT_APTX) n->bt_aptx_off = s_op_bt_aptx ? 0u : 1u;
 #endif
     // A bond queued before the write, even one paired after the forget, goes with the rest.
+#ifdef DSPI_BT_SOURCE
+    if (ops & OP_BOND) bt_audio_bond_apply(n);
+    bt_audio_src_apply((ops & OP_BT_SRC) ? n : NULL);
+    if (ops & OP_FORGET_BT) radio_store_forget_bonds(n);   // last: headphones chosen in this very write stay
+#else
     if (ops & OP_FORGET_BT) radio_store_forget_bonds(n);
     else if (ops & OP_BOND) bt_audio_bond_apply(n);
-#ifdef DSPI_BT_SOURCE
-    bt_audio_src_apply((ops & OP_BT_SRC) ? n : NULL);
 #endif
     static const uint8_t zero6[6];
     if ((n->ctrl_enable & RADIO_CTRL_BLE) && !memcmp(n->ble_addr, zero6, 6)) ble_addr_make(n->ble_addr);   // kept from then on

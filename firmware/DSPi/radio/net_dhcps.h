@@ -1,6 +1,7 @@
 /*
  * net_dhcps.h: what the DSPi answers as the host of its own network (SDK-free): addresses for up to
- * DHCPS_LEASES devices (DHCP server), and "refused" to every name query, so that nobody waits for one.
+ * DHCPS_LEASES devices (DHCP server), and its own address for every name, which leads a device's search
+ * for the internet to the welcome page (web_srv.c).
  * RFC 2131, research_wifi.md 5.5. Design: current_architecture.md "The DSPi's own network".
  */
 #ifndef NET_DHCPS_H
@@ -17,6 +18,7 @@ typedef struct {
     struct {
         uint8_t  mac[6];
         bool     used;
+        bool     met;                   // it asked to go on in its browser: dhcps_guest()
         uint32_t until;                 // NetIf seconds clock
     } l[DHCPS_LEASES];
     uint16_t offers, acks, naks, full, dns;
@@ -28,5 +30,7 @@ typedef struct {
 void dhcps_attach(NetDhcps *d, NetIf *n);
 void dhcps_detach(NetDhcps *d, NetIf *n);
 unsigned dhcps_leases(const NetDhcps *d, uint32_t sec);
+// 1: a device that has only just come. 2: one that has seen the welcome page and went on; meet makes it one.
+uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], bool meet);
 
 #endif // NET_DHCPS_H

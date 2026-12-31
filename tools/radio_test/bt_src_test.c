@@ -14,6 +14,7 @@
 #include "sbc_dec.h"
 #include "sbc_enc.h"
 #include "test_util.h"
+#include "via_duo.h"   // last: with -DTEST_VIA_DUO the host calls below go through the splitter
 
 #define HANDLE 0x000Bu
 static BtHost g_h;
@@ -841,6 +842,27 @@ static void incoming(const uint8_t *addr) {
     evt(0x04, p, 10);
 }
 
+// Headphones that are away: the DSPi's own call to them has failed and the next is some seconds off. What the user
+// asks for does not wait for that round to end.
+static void t_wish_before_round(void) {   // g_have_bond is set by the test before
+    for (int search = 0; search < 2; search++) {
+        boot(5000);
+        hp_gone(0x08);
+        boot(5000);
+        hp_gone(0x08);
+        g_h.retry = BT_RETRY_ON;   // the pause before the round's retry
+        g_h.retry_left = 40;
+        g_h.retry_at = g_now + 9000000u;
+        g_h.ini = BT_INI(BT_INI_WAIT, 0);
+        g_pages = 0;
+        hp.present = true;
+        if (search) g_h.src.scan_want = 2;
+        else memcpy(g_h.src.target, k_hp, 6), g_h.src.page_want = true;
+        run_ms(300);
+        CHECK(search ? g_h.src.scanning : (g_pages == 1 && g_h.connected), "%s starts at the next tick (%d pages, scanning %d)", search ? "a search" : "a connect", g_pages, g_h.src.scanning);
+    }
+}
+
 static void t_incoming(void) {
     hp.present = false;
     g_have_bond = 0;
@@ -1092,6 +1114,7 @@ int main(int argc, char **argv) {
     t_questions();
     t_reconnect();
     t_call_again();
+    t_wish_before_round();
     t_incoming();
     t_refused();
     t_recover();

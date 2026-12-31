@@ -8,7 +8,7 @@
 #include <string.h>
 
 enum { WEB_M_HEAD = 0, WEB_M_SEND, WEB_M_WS };
-enum { WEB_R_NONE = 0, WEB_R_PAGE, WEB_R_HEADPHONES, WEB_R_DEVICES, WEB_R_WS };
+enum { WEB_R_NONE = 0, WEB_R_PAGE, WEB_R_HEADPHONES, WEB_R_DEVICES, WEB_R_WS, WEB_R_WELCOME, WEB_R_GO_ON };
 
 #define WS_CLOSE 8u
 #define WS_PING  9u
@@ -28,6 +28,14 @@ static void put_num(WebConn *c, uint32_t v) {
     do b[--i] = (char)('0' + v % 10u);
     while (v /= 10u);
     put(c, b + i);
+}
+
+static void put_ip(WebConn *c) {
+    uint32_t ip = c->w->n->ip;
+    for (int s = 24; s >= 0; s -= 8) {
+        put_num(c, (ip >> s) & 0xFFu);
+        if (s) put(c, ".");
+    }
 }
 
 // A name in a JSON string: quotes, backslashes and control characters become spaces or are escaped.
@@ -110,12 +118,8 @@ static void answer_file(WebConn *c, uint8_t id, const char *type) {
 
 // The bridge's list of devices, here with one entry. DISCOVER layout: ctrl_wire.h.
 static void put_devices(WebConn *c, const uint8_t *d, bool held) {
-    uint32_t ip = c->w->n->ip;
     put(c, "[{\"here\":true,\"host\":\"");
-    for (int s = 24; s >= 0; s -= 8) {
-        put_num(c, (ip >> s) & 0xFFu);
-        if (s) put(c, ".");
-    }
+    put_ip(c);
     put(c, "\",\"name\":\"");
     put_json(c, d + 16, 32);
     put(c, "\",\"firmware\":\"");
@@ -142,6 +146,50 @@ static void answer_devices(WebConn *c) {
     put(c, k_common);
     put(c, "\r\n");   // no length: the end of the connection ends it
     put_devices(c, d, (d[CTRL_WIRE_DISC_HOLDER] & 2u) != 0);
+    finish(c);
+}
+
+// What each system expects from its own address when the way to the internet is open. Anything else opens its
+// sign-in window, which is how the welcome page gets seen.
+static const struct { const char *path, *status, *type, *text; } k_probe[] = {
+    { "/generate_204",              "204 No Content", NULL,        "" },   // Android, Chrome
+    { "/gen_204",                   "204 No Content", NULL,        "" },
+    { "/hotspot-detect.html",       "200 OK", "text/html",
+      "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>" },   // Apple
+    { "/library/test/success.html", "200 OK", "text/html",
+      "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>" },
+    { "/connecttest.txt",           "200 OK", "text/plain", "Microsoft Connect Test" },
+    { "/ncsi.txt",                  "200 OK", "text/plain", "Microsoft NCSI" },
+    { "/canonical.html",            "200 OK", "text/html",
+      "<meta http-equiv=\"refresh\" content=\"0;url=https://support.mozilla.org/kb/captive-portal\"/>" },   // Firefox
+    { "/success.txt",               "200 OK", "text/plain", "success\n" },
+};
+
+// A foreign name in our own network, where every name leads here. Nothing of ours is served under it: the
+// asker is sent to our address, or told that all is well once its user has gone on from the welcome page.
+static void answer_guest(WebConn *c, bool met) {
+    unsigned i = c->u.h.probe;
+    c->w->st.guests++;
+    put(c, "HTTP/1.1 ");
+    if (met && i) {
+        i--;
+        put(c, k_probe[i].status);
+        if (k_probe[i].type) {
+            put(c, "\r\nContent-Type: ");
+            put(c, k_probe[i].type);
+            put(c, "\r\nContent-Length: ");
+            put_num(c, (uint32_t)strlen(k_probe[i].text));
+        }
+    } else {
+        put(c, "302 Found\r\nLocation: http://");
+        put_ip(c);
+        put(c, "/welcome\r\nContent-Length: 0");
+    }
+    put(c, "\r\nCache-Control: no-store\r\n");
+    put(c, k_common);
+    put(c, "\r\n");
+    if (met && c->u.h.probe) put(c, k_probe[i].text);
+    c->left = 0;
     finish(c);
 }
 
@@ -216,7 +264,6 @@ static bool host_ours(const char *h) {
 }
 
 static bool same_site(const WebHead *h) {
-    if (!host_ours(h->host)) return false;
     return !h->origin[0] || (memcmp(h->origin, "http://", 7) == 0 && strcmp(h->origin + 7, h->host) == 0);
 }
 
@@ -234,7 +281,11 @@ static void request_line(WebHead *h) {
             : path_is(p, "/api/autoeq")                    ? WEB_R_HEADPHONES
             : path_is(p, "/api/devices")                   ? WEB_R_DEVICES
             : path_is(p, "/ws")                            ? WEB_R_WS
+            : strncmp(p, "/welcome?on", 11) == 0           ? WEB_R_GO_ON
+            : path_is(p, "/welcome")                       ? WEB_R_WELCOME
                                                            : WEB_R_NONE;
+    for (unsigned i = 0; i < sizeof k_probe / sizeof *k_probe; i++)
+        if (path_is(p, k_probe[i].path)) h->probe = (uint8_t)(i + 1u);
 }
 
 // The value of the header called name (lower case, with its colon), or NULL.
@@ -271,7 +322,11 @@ static void respond(WebConn *c) {
     WebHead *h = &c->u.h;
     WebSrv *w = c->w;
     w->st.requests++;
-    if (!same_site(h)) {
+    bool ours = host_ours(h->host);
+    uint8_t guest = w->ops->guest ? w->ops->guest(w->ctx, c->t.mac, ours && h->what == WEB_R_GO_ON && same_site(h)) : 0u;
+    if (!ours && guest) {
+        answer_guest(c, guest == 2u);
+    } else if (!ours || !same_site(h)) {
         w->st.refused++;
         answer_text(c, "403 Forbidden", "Not from this address");
     } else if (!h->get) {
@@ -284,6 +339,8 @@ static void respond(WebConn *c) {
         answer_devices(c);
     } else if (h->what == WEB_R_WS) {
         answer_ws(c);
+    } else if (guest && (h->what == WEB_R_WELCOME || h->what == WEB_R_GO_ON)) {
+        answer_file(c, WEB_F_WELCOME, "text/html; charset=utf-8");
     } else {
         answer_text(c, "404 Not Found", "Nothing here");
     }

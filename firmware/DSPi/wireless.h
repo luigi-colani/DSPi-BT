@@ -39,6 +39,8 @@ extern const RadioBus *const wireless_bus;
 // Polls at the next pass, for a change made outside wireless_poll() that an idle radio would
 // otherwise see only at its next timer (up to 5 ms out).
 static inline void wireless_wake(void) { wireless_due_us = time_us_32(); }
+extern uint16_t wireless_web_holds;
+bool wireless_coex_settled(void);    // the radio holds the btc_mode it should: see wl_share_btc_mode()
 // Polls no later than t, for a timer moved earlier outside wireless_poll().
 static inline void wireless_due_by(uint32_t t) {
     if ((int32_t)(t - wireless_due_us) < 0) wireless_due_us = t;

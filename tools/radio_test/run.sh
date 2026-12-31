@@ -135,6 +135,47 @@ if [ -d "$SBC_ENC/srce" ]; then
     cc "${CFLAGS[@]}" "${SRC[@]}" -o "$WORK/radio_store_test_btsrc" "$HERE/radio_store_test.c" "${SRCS[@]}" "${SRC_SRCS[@]}" "${SRC_OBJS[@]}" \
         "$HERE/fake_radio.c" -lm
     "$WORK/radio_store_test_btsrc" || status=1
+    # -- splitter
+    # Two hosts on one controller (DSPI_BT_DUO, radio/bt_duo.h), as every DSPI_BT_SOURCE firmware has them.
+    DUO=(-DDSPI_BT_DUO)
+    DUO_SRCS=("${SRCS[@]}" "${SRC_SRCS[@]}" "$RADIO/bt_duo.c" "$RADIO/bt_rsv.c")
+    echo "== splitter compile check: the source build with DSPI_BT_DUO, -pedantic-errors, bench and non-bench, with and without AirPlay"
+    for d in "" -DDSPI_RADIO_BENCH; do
+        for f in "${DUO_SRCS[@]}"; do
+            cc -std=c11 -Wall -Wextra -Werror -pedantic-errors -O2 $d "${SRC[@]}" "${DUO[@]}" -c "$f" -o "$WORK/$(basename "$f" .c).duo.o"
+        done
+        # The Wi-Fi stream hold (wl_share.h) is part of what the splitter writes.
+        cc -std=c11 -Wall -Wextra -Werror -pedantic-errors -O2 $d "${SRC[@]}" "${DUO[@]}" -DDSPI_RADIO_AIRPLAY -c "$RADIO/bt_duo.c" -o "$WORK/bt_duo.duo.airplay.o"
+    done
+    echo "ok"
+    echo "== bt_rsv_test (the send reserve: finished packets in lent memory; fuzz: 200000 steps)"
+    cc "${CFLAGS[@]}" -o "$WORK/bt_rsv_test" "$HERE/bt_rsv_test.c" "$RADIO/bt_rsv.c"
+    "$WORK/bt_rsv_test" 200000 || status=1
+    echo "== bt_both_test (input and output switched apart: who runs, who is found, called and taken; fuzz: 20000 stores)"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -o "$WORK/bt_both_test" "$HERE/bt_both_test.c"
+    "$WORK/bt_both_test" 20000 || status=1
+    echo "== bt_host_test through the splitter, one host (the whole suite of the source build in the sink role)"
+    cc "${CFLAGS[@]}" -Wno-missing-field-initializers -ffp-contract=off "${SRC[@]}" "${DUO[@]}" -DTEST_VIA_DUO -DDSPI_BT_AAC -DDSPI_BT_APTX -o "$WORK/bt_host_test_duo1" "$HERE/bt_host_test.c" \
+        "${DUO_SRCS[@]}" "$RADIO/aac_latm.c" "$RADIO/aac_dec.c" "$RADIO/aptx_dec.c" "${SRC_OBJS[@]}" "$HERE/fake_radio.c" -lm
+    "$WORK/bt_host_test_duo1" 20000 || status=1
+    echo "== bt_src_test through the splitter, one host"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -DTEST_VIA_DUO -D_GNU_SOURCE -o "$WORK/bt_src_test_duo1" "$HERE/bt_src_test.c" "${DUO_SRCS[@]}" "${SRC_OBJS[@]}" "$HERE/fake_radio.c" -lm
+    "$WORK/bt_src_test_duo1" 20000 || status=1
+    echo "== bt_duo_test (two hosts on one simulated controller: a phone playing to the DSPi, headphones it plays to; fuzz: 20000 rounds)"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -D_GNU_SOURCE -o "$WORK/bt_duo_test" "$HERE/bt_duo_test.c" "${DUO_SRCS[@]}" "${SRC_OBJS[@]}" "$HERE/fake_radio.c" -lm
+    "$WORK/bt_duo_test" 20000 || status=1
+    echo "== bt_duo_test, AirPlay build (DSPI_RADIO_AIRPLAY: the whole of it plus the Wi-Fi stream scan hold)"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -DDSPI_RADIO_AIRPLAY -D_GNU_SOURCE -o "$WORK/bt_duo_test_airplay" "$HERE/bt_duo_test.c" "${DUO_SRCS[@]}" "${SRC_OBJS[@]}" \
+        "$HERE/fake_radio.c" -lm
+    "$WORK/bt_duo_test_airplay" 20000 || status=1
+    echo "== bt_src_test through the splitter, two hosts (the test's host is the headphone host, beside an idle phone host)"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -DTEST_VIA_DUO -DTEST_DUO_HP -D_GNU_SOURCE -o "$WORK/bt_src_test_duo2" "$HERE/bt_src_test.c" "${DUO_SRCS[@]}" "${SRC_OBJS[@]}" \
+        "$HERE/fake_radio.c" -lm
+    "$WORK/bt_src_test_duo2" 20000 || status=1
+    echo "== radio_boot_test, the link through the splitter: one host, then two"
+    cc "${CFLAGS[@]}" "${SRC[@]}" "${DUO[@]}" -o "$WORK/radio_boot_test_duo1" "$HERE/radio_boot_test.c" "${DUO_SRCS[@]}" "${SRC_OBJS[@]}" "$HERE/fake_radio.c" -lm
+    "$WORK/radio_boot_test_duo1" || status=1
+    # -- splitter end
 else
     echo "== source role tests skipped: no Bluedroid encoder at $SBC_ENC (set PICO_SDK_PATH)"
 fi

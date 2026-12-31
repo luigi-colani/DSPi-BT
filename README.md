@@ -1,16 +1,17 @@
 # DSPi Firmware
 
-> **DSPi-BT 1.1.8: DSPi with Bluetooth output.** This is a fork of the official
-> [WeebLabs DSPi](https://github.com/WeebLabs/DSPi) v1.1.7. It adds one thing: a **Raspberry Pi Pico 2 W** can send a
-> pair of outputs to Bluetooth headphones or a speaker, see
-> [Bluetooth Audio Output](#bluetooth-audio-output-pico-2-w). On other boards, use the official firmware.
+> **DSPi-BT 1.1.10: DSPi with Bluetooth output.** This is a fork of the official
+> [WeebLabs DSPi](https://github.com/WeebLabs/DSPi) v1.1.7. On a **Raspberry Pi Pico 2 W** it can send a pair of outputs
+> to Bluetooth headphones or a speaker, also while a phone plays to it over Bluetooth, see
+> [Bluetooth Audio Output](#bluetooth-audio-output-pico-2-w). It also serves a web console and can span its own Wi-Fi
+> network. On other boards, use the official firmware.
 >
-> **Host app:** use the matching DSPi Console 1.1.8 from
+> **Host app:** use the matching DSPi Console 1.1.10 from
 > [luigi-colani/DSPi-Console-BT](https://github.com/luigi-colani/DSPi-Console-BT). The official DSPi Console does not
 > know the headphone commands.
 >
-> **Status:** new. Version 1.1.8 has been paired with, played to and reconnected by itself to real headphones on a
-> Pico 2 W, controlled from the matching Console. Long runs and other headphone models have not been tested yet.
+> **Status:** new. Receiving from a phone and sending to headphones at the same time has been tried with one phone and one
+> pair of headphones on a Pico 2 W, for a few minutes. Long runs and other models have not been tested yet.
 
 **DSPi** transforms a Raspberry Pi Pico or other RP2040/RP2350-based board into a very competent and inexpensive little digital audio processor. It acts as a USB sound card with an onboard DSP engine, allowing you to make use of essential tools like room correction, active crossovers, parametric EQ, time alignment, loudness compensation, headphone crossfeed, limiting and bass enhancement.
 
@@ -66,7 +67,7 @@ Feel free to join the [official Discord server](https://discord.gg/RCyqxAQ5xS) f
 *   **Multiple Inputs:** Up to four selectable S/PDIF inputs, I2S input (DSPi as clock master, or slaved to an external master), and 8-channel ADAT lightpipe input on RP2350. LG Sound Sync volume and mute can optionally drive the DSPi volume.
 *   **24-bit S/PDIF or I2S Outputs:** Up to four independent stereo output slots (8 channels on RP2350, 4 on RP2040). Each slot can be switched at runtime between S/PDIF and I2S. I2S slots share a common BCK/LRCLK and can optionally produce a 128× or 256× master clock. All slots stay sample-aligned with each other.
 *   **ADAT Output (RP2350):** An 8-channel lightpipe output that mirrors outputs 1-8.
-*   **Bluetooth Audio Output (Pico 2 W):** Sends any one output pair to Bluetooth headphones or a speaker (A2DP, SBC at 44.1 or 48 kHz) while the wired outputs keep playing. The radio can be switched between sending and receiving at runtime.
+*   **Bluetooth Audio Output (Pico 2 W):** Sends any one output pair to Bluetooth headphones or a speaker (A2DP, SBC at 44.1 or 48 kHz) while the wired outputs keep playing. A phone can play to the DSPi over Bluetooth at the same time.
 *   **Subwoofer PDM Output:** A dedicated mono delta-sigma output that can drive a subwoofer amplifier through a simple RC filter, with no second DAC needed.
 *   **Unified Channel Model:** Every input is a first-class channel with its own preamp, 10-band PEQ and meter. Every output has its own PEQ, crossovers, gain, mute, delay, and limiter.
 *   **Matrix Mixer:** Route any input to any output with per-crosspoint gain and phase invert. 8x9 on RP2350, 2x5 on RP2040.
@@ -293,10 +294,11 @@ An 8-channel ADAT lightpipe output that mirrors outputs 1-8, sample-aligned with
 
 Built with `DSPI_BT_SOURCE` (see [Building from Source](#building-from-source)), a Pico 2 W can send one output pair to Bluetooth headphones or a speaker. It uses DSPi's own radio driver, and no BTstack code is included.
 
-*   **Send or receive:** The radio either receives Bluetooth audio, as in the official firmware, or sends it. The direction is switched at runtime and stored. It receives until you change it. While it sends, Bluetooth is not available as an input; if it was the selected input, DSPi changes to USB.
+*   **Send and receive:** Bluetooth output and Bluetooth input each have a switch of their own, stored on the device, and work at the same time. Switching the output on or off restarts Bluetooth: a connected phone drops, comes back after a few seconds and is told to play on.
+*   **The phone's format beside the output:** While the output is on, phones are offered AAC and SBC, not aptX, which breaks up beside it and Wi-Fi. aptX comes back when the output is off.
 *   **What is sent:** Any one pair: outputs 1-2, 3-4, 5-6 or 7-8, with the matrix, EQ, crossovers and gain of those outputs, but without their delay. The wired outputs keep playing.
 *   **Sample rate:** SBC at 44.1 or 48 kHz, following the pipeline. At 96 kHz the headphones stay connected and get silence.
-*   **Pairing:** Search, pair, connect, disconnect and forget from DSPi Console, or with `tools/radio/bt_source.py`. One pair of headphones is remembered and reconnects by itself when it is switched on.
+*   **Pairing:** Search, pair, connect, disconnect and forget from DSPi Console, or with `tools/radio/bt_source.py`. One pair of headphones is remembered and reconnects by itself when it is switched on. Headphones that have meanwhile connected to another device, such as the phone itself, do not answer the DSPi: disconnect them there. While a phone plays, headphones that stay away are called twice and then again when the music pauses, because each call interrupts the phone's sound.
 *   **Coming from v1.1.6-bt.1:** That version used BTstack and the `REQ_BT` command, which are both gone. Pair your headphones again.
 *   **Vendor command:** `RADIO.BT_SOURCE` (0x0D60), described in [`Documentation/commands.md`](Documentation/commands.md). Its SET is taken over USB and Wi-Fi.
 

@@ -21,7 +21,7 @@
 #define WEB_SPARE_US  1000000u    // a connection that asked nothing for this long gives way to a new one
 
 // Files. Every body is gzip data in flash, sent with Content-Encoding: gzip.
-enum { WEB_F_PAGE = 0, WEB_F_HEADPHONES, WEB_FILES };
+enum { WEB_F_PAGE = 0, WEB_F_HEADPHONES, WEB_F_WELCOME, WEB_FILES };
 typedef struct {
     const uint8_t *data;
     uint32_t len;
@@ -31,6 +31,9 @@ typedef struct {
     WebFile (*file)(void *ctx, uint8_t id);                         // len 0: not in this image
     void (*about)(void *ctx, uint8_t out[CTRL_WIRE_DISCOVER_LEN]);   // the DISCOVER reply payload
     void (*ws_closed)(void *ctx, const CtrlAddr *a);                 // its WebSocket is gone
+    // In the DSPi's own network: 1 a device that is new, 2 one that went on from the welcome page (meet: it
+    // does now). 0 in any other network.
+    uint8_t (*guest)(void *ctx, const uint8_t mac[6], bool meet);
 } WebOps;
 
 struct WebSrv;
@@ -39,6 +42,7 @@ typedef struct {
     char line[200], host[72], origin[84], key[32], inm[24];
     uint16_t n, total;          // bytes in line; bytes of the whole head
     uint8_t  what;              // WEB_R_* in web_srv.c
+    uint8_t  probe;             // a system's question whether this is the internet: k_probe, from 1
     bool     started, upgrade, cut, get;
 } WebHead;
 
@@ -61,6 +65,7 @@ typedef struct {
 
 typedef struct {
     uint16_t requests, pages, upgrades, refused;   // refused: foreign Host or Origin
+    uint16_t guests;            // foreign names answered in the own network
     uint16_t full, bad;         // full: a SYN with no free connection; bad: heads and frames
 } WebStats;
 

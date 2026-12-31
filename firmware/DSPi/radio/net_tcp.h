@@ -14,6 +14,8 @@
 #define NET_TCP_MSS        536u     // offered: a full segment plus 32 B of options fits radio_pkt
 #define NET_TCP_WND_MAX    1072u    // two segments; the peer then never needs to queue a third
 #define NET_TCP_LISTENERS  2u
+extern uint16_t net_tcp_resent;   // retransmissions of every connection since power-on (wraps)
+
 #define NET_TCP_RTO_US     250000u  // first retransmit; doubles per retry up to NET_TCP_RTO_MAX_US
 #define NET_TCP_RTO_MAX_US 8000000u
 #define NET_TCP_RETRIES    7u       // about 24 s without an ACK, then RST

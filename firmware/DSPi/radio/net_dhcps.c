@@ -1,5 +1,5 @@
 /*
- * net_dhcps.c: DHCP server and name refusal for the DSPi's own network (SDK-free). net_dhcps.h.
+ * net_dhcps.c: DHCP server and name server for the DSPi's own network (SDK-free). net_dhcps.h.
  * The request and the reply share the packet buffer: everything needed is read before anything is built.
  */
 #include "net_dhcps.h"
@@ -10,6 +10,8 @@
 #define MSG_LEN    300u            // BOOTP minimum; the reply fits
 #define FIXED      240u            // up to and including the magic
 #define MAGIC      0x63825363u
+#define Q_END_MAX  272u            // header, the longest name, type and class
+#define DNS_A      1u
 
 enum { T_DISCOVER = 1, T_OFFER, T_REQUEST, T_DECLINE, T_ACK, T_NAK, T_RELEASE, T_INFORM };
 
@@ -124,8 +126,13 @@ static void dhcp_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
             reply(n, s, T_NAK, keep, 0);
             return;
         }
-        if (i >= 0 && (uint32_t)i != w) d->l[i].used = false;
+        bool met = d->l[w].met && !memcmp(d->l[w].mac, mac, 6);
+        if (i >= 0 && (uint32_t)i != w) {
+            met = d->l[i].met;
+            d->l[i].used = false;
+        }
         memcpy(d->l[w].mac, mac, 6);
+        d->l[w].met = met;
         d->l[w].used = true;
         d->l[w].until = n->sec + DHCPS_LEASE_S;
         d->acks++;
@@ -148,7 +155,8 @@ static void dhcp_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
     }
 }
 
-// The question comes back with "refused" (RFC 1035 4.1.1), and the asker turns to another name server at once.
+// Every name is ours: an A query gets our address, kept by nobody (TTL 0), any other type "nothing of the
+// kind", so that nobody waits. The address is all there is behind it: TCP ports but the page's are refused.
 static void dns_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
     const uint8_t *q = u->data;
     if (u->len < 17u || (q[2] & 0xF8u) || net_be16(q + 4) != 1u) return;
@@ -158,7 +166,8 @@ static void dns_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
         at = (uint16_t)(at + 1u + q[at]);
     }
     at = (uint16_t)(at + 5u);
-    if (at > u->len) return;
+    if (at > u->len || at > Q_END_MAX) return;
+    bool a = net_be16(q + at - 4u) == DNS_A;
     uint32_t src = u->src;
     uint16_t sport = u->sport;
     uint8_t mac[6];
@@ -167,9 +176,20 @@ static void dns_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
     if (!eth) return;
     uint8_t *m = eth + NET_UDP_OFF;
     memmove(m, q, at);
-    m[2] = (uint8_t)(0x80u | (m[2] & 1u));
-    m[3] = 5;
+    m[2] = (uint8_t)(0x84u | (m[2] & 1u));   // an answer, ours to give
+    m[3] = 0x80;
     memset(m + 6, 0, 6);
+    if (a) {
+        m[7] = 1;
+        uint8_t *r = m + at;
+        net_put16(r, 0xC00C);                // the name in the question
+        net_put16(r + 2, DNS_A);
+        net_put16(r + 4, 1);
+        net_put32(r + 6, 0);
+        net_put16(r + 10, 4);
+        net_put32(r + 12, DHCPS_IP);
+        at = (uint16_t)(at + 16u);
+    }
     d->dns++;
     net_udp_send(n, s, mac, DHCPS_IP, src, PORT_DNS, sport, at);
 }
@@ -200,6 +220,13 @@ void dhcps_detach(NetDhcps *d, NetIf *n) {
     if (n->on_udp != on_udp) return;
     n->on_udp = d->next;
     n->udp_ctx = d->next_ctx;
+}
+
+uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], bool meet) {
+    int i = find(d, mac);
+    if (i < 0) return 1;           // an address of its own choice: always new, the page is there for it all the same
+    if (meet) d->l[i].met = true;
+    return d->l[i].met ? 2u : 1u;
 }
 
 unsigned dhcps_leases(const NetDhcps *d, uint32_t sec) {
