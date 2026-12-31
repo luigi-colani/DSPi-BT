@@ -551,6 +551,8 @@ A Pico W or Pico 2 W can be controlled without a USB cable. Both ways are off at
 
 **Own network (Pico 2 W).** Without a router, DSPi can span a Wi-Fi network of its own, encrypted with WPA2. Its name and password are shown in DSPi Console, with codes for a phone to scan. Every device makes its own password. Phones that join are shown a welcome page that leads to the web console at `http://192.168.4.1`. The own network takes the place of the home network, never both, and is off again after a power cycle. As an option it starts by itself when the home network has been missing for 90 seconds.
 
+<img src="Images/own_network_settings.png" alt="DSPi Console for Windows: settings of the device's own Wi-Fi network, with an example password" width="49%"> <img src="Images/own_network_code.png" alt="DSPi Console for Windows: the code a phone scans to join the network, with an example password" width="49%">
+
 ---
 
 ## Control Surfaces
