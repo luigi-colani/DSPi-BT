@@ -313,7 +313,7 @@ Built with `DSPI_BT_SOURCE` (see [Building from Source](#building-from-source)),
 
 *   **Send and receive:** Bluetooth output and Bluetooth input each have a switch of their own, stored on the device, and work at the same time. Switching the output on or off restarts Bluetooth: a connected phone drops, comes back after a few seconds and is told to play on.
 *   **The phone's format beside the output:** While the output is on, phones are offered AAC and SBC, not aptX, which breaks up beside it and Wi-Fi. aptX comes back when the output is off.
-*   **The web console loads slowly while music plays, on purpose:** Wi-Fi and Bluetooth share one radio, and a page loading at full speed makes gaps in the music. So while Bluetooth audio plays, the DSPi sends the page in small pieces and answers its first questions with short pauses. With a phone playing to the DSPi and headphones connected, the page takes about 10 to 15 seconds to load and usually about 2 seconds, at times 4 to 7, to start; without music, about one second in all. Once the browser has the page, opening it again skips most of the loading.
+*   **The web console loads slowly while music plays, on purpose:** This keeps the music free of gaps. See [Control over Wi-Fi and Bluetooth](#control-over-wi-fi-and-bluetooth).
 *   **What is sent:** Any one pair: outputs 1-2, 3-4, 5-6 or 7-8, with the matrix, EQ, crossovers and gain of those outputs, but without their delay. The wired outputs keep playing.
 *   **Sample rate:** SBC at 44.1 or 48 kHz, following the pipeline. At 96 kHz the headphones stay connected and get silence.
 *   **Pairing:** Search, pair, connect, disconnect and forget from DSPi Console, or with `tools/radio/bt_source.py`. One pair of headphones is remembered and reconnects by itself when it is switched on. Headphones that have meanwhile connected to another device, such as the phone itself, do not answer the DSPi: disconnect them there. While a phone plays, headphones that stay away are called twice and then again when the music pauses, because each call interrupts the phone's sound.
@@ -544,6 +544,8 @@ A Pico W or Pico 2 W can be controlled without a USB cable. Both ways are off at
 *   **USB only:** The Wi-Fi network and its password, the control settings, erasing the device and the UART and I2C settings.
 
 **Web console (Pico 2 W).** While Wi-Fi control is on, DSPi serves a complete console to any browser in the network. Open `http://` and the device's address, or its name, for example `http://dspi-1a2b.local` (the last four digits of its network address). It needs no other computer and no internet, but it does not work with a control key yet. Firmware updates still need DSPi Console and USB.
+
+> **Loading is slow while music plays over Bluetooth, on purpose.** Wi-Fi and Bluetooth share one radio, and a page loading at full speed makes gaps in the music. So while Bluetooth audio plays, the DSPi sends the page in small pieces and answers its first questions with short pauses. With a phone playing to the DSPi and headphones connected, the page takes about 10 to 15 seconds to load and usually about 2 seconds, at times 4 to 7, to start; without music, about one second in all. Once the browser has the page, opening it again skips most of the loading.
 
 <img src="Images/web_console_desktop.png" alt="The web console in a desktop browser: response graph, spectrum and equaliser bands" width="100%">
 
