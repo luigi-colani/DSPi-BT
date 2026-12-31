@@ -1060,6 +1060,7 @@ static void queue_event_at(FakeRadio *f, uint32_t type, uint16_t datalen, uint32
     memcpy(e + 48, f->mac, 6);
     memcpy(e + 54, "wl0", 3);
     e[70] = e[71] = f->ev_if;
+    if (memcmp(f->ev_addr, "\0\0\0\0\0", 6)) memcpy(e + 48, f->ev_addr, 6);
     for (uint16_t i = 0; i < datalen; i++) e[72 + i] = data ? data[i] : (uint8_t)i;
     q_push(f, b, len, ready);
     free(b);

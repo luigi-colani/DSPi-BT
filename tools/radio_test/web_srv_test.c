@@ -40,11 +40,11 @@ static WebFile op_file(void *ctx, uint8_t id) {
 }
 static void op_about(void *ctx, uint8_t out[CTRL_WIRE_DISCOVER_LEN]) { (void)ctx; memcpy(out, about, sizeof about); }
 static void op_closed(void *ctx, const CtrlAddr *a) { (void)ctx; closed_n++; closed_a = *a; }
-static uint8_t guest;   // op_guest's answer; 1 becomes 2 when the device goes on
-static uint8_t op_guest(void *ctx, const uint8_t mac[6], bool meet) {
+static uint8_t guest;   // op_guest's answer: WEB_GUEST_*
+static uint8_t op_guest(void *ctx, const uint8_t mac[6], uint8_t now) {
     (void)ctx;
     CHECK(!memcmp(mac, PEER, 6), "asked about the device itself");
-    if (meet && guest) guest = 2;
+    if (now && guest) guest = now;
     return guest;
 }
 static const WebOps OPS = { op_file, op_about, op_closed, op_guest };
@@ -701,7 +701,8 @@ static void test_guests(void) {
     guest = 0;
     CHECK(strncmp(ASK(probe[0].req) + 9, "403", 3) == 0, "at home a foreign name stays refused");
     CHECK(strncmp(ASK("GET /welcome HTTP/1.1\r\n" HOST "\r\n") + 9, "404", 3) == 0, "and there is no welcome");
-    for (guest = 1; guest <= 2; guest++) {
+    CHECK(strncmp(ASK("GET /welcome?app HTTP/1.1\r\n" HOST "\r\n") + 9, "404", 3) == 0 && guest == 0, "nor a way out of one");
+    for (guest = 1; guest <= 3; guest++) {
         for (unsigned i = 0; i < sizeof other / sizeof *other; i++) {
             uint8_t g = guest;
             CHECK(strncmp(ASK(other[i]), to, strlen(to)) == 0 && P[0].fin && guest == g, "guest %u, foreign %u: %.40s", guest, i, t);
@@ -709,6 +710,18 @@ static void test_guests(void) {
         }
         CHECK(strncmp(ASK("GET / HTTP/1.1\r\n" HOST "\r\n") + 9, "200", 3) == 0, "the console is there");
     }
+    // Android's sign-in window: its next page opens the browser at the welcome's address, which leads to the console.
+    // Until then the network must go on looking like one to sign in to, or the window closes by itself.
+    guest = 1;
+    CHECK(strncmp(ASK("GET /welcome?app HTTP/1.1\r\n" HOST "Origin: http://evil.example\r\n\r\n") + 9, "403", 3) == 0 && guest == 1,
+          "a foreign page cannot ask for the browser");
+    CHECK(strncmp(ASK("GET /welcome?app HTTP/1.1\r\n" HOST "\r\n") + 9, "204", 3) == 0 && P[0].fin && guest == 3, "on the way to the browser: %.40s", t);
+    for (unsigned i = 0; i < sizeof probe / sizeof *probe; i++)
+        CHECK(strncmp(ASK(probe[i].req), to, strlen(to)) == 0 && guest == 3, "question %u still leads to the welcome: %.40s", i, t);
+    static const char *const home = "HTTP/1.1 302 Found\r\nLocation: http://192.168.1.32/\r\nContent-Length: 0\r\n";
+    CHECK(strncmp(ASK("GET /welcome HTTP/1.1\r\n" HOST "\r\n"), home, strlen(home)) == 0 && P[0].fin && guest == 3, "and that to the console: %.80s", t);
+    CHECK(strstr(t, "Cache-Control: no-store") && !strcmp(t + body_at(0), ""), "this time only");
+    CHECK(strncmp(ASK("GET /welcome?on HTTP/1.1\r\n" HOST "\r\n") + 9, "200", 3) == 0 && guest == 2, "it can still go on the other way");
     guest = 1;
     for (unsigned i = 0; i < sizeof probe / sizeof *probe; i++)
         CHECK(strncmp(ASK(probe[i].req), to, strlen(to)) == 0, "a new device's question %u leads to the welcome: %.40s", i, t);

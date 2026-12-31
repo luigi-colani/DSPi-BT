@@ -251,9 +251,9 @@ static void web_closed(void *ctx, const CtrlAddr *a) {
     ctrl_wire_drop_addr(&s_cw, &k_ops, a, CW_TE_LINK);
 }
 #if defined(DSPI_RADIO_AP)
-static uint8_t web_guest(void *ctx, const uint8_t mac[6], bool meet) {
+static uint8_t web_guest(void *ctx, const uint8_t mac[6], uint8_t now) {
     RadioBoot *rb = ctx;
-    return rb->ap.state == WIFI_AP_UP ? dhcps_guest(&rb->dhcps, mac, meet) : 0u;
+    return rb->ap.state == WIFI_AP_UP ? dhcps_guest(&rb->dhcps, mac, now) : 0u;
 }
 #else
 #define web_guest NULL

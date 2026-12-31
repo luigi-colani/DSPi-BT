@@ -24,6 +24,9 @@
 
 // Files. Every body is gzip data in flash, sent with Content-Encoding: gzip.
 enum { WEB_F_PAGE = 0, WEB_F_HEADPHONES, WEB_F_WELCOME, WEB_FILES };
+// New: gets the welcome page. On: went on from it, its system is told that all is well. App: its sign-in window
+// (Android) is about to open the browser at the welcome's address, which leads to the console from now on.
+enum { WEB_GUEST_NEW = 1, WEB_GUEST_ON, WEB_GUEST_APP };
 typedef struct {
     const uint8_t *data;
     uint32_t len;
@@ -33,9 +36,8 @@ typedef struct {
     WebFile (*file)(void *ctx, uint8_t id);                         // len 0: not in this image
     void (*about)(void *ctx, uint8_t out[CTRL_WIRE_DISCOVER_LEN]);   // the DISCOVER reply payload
     void (*ws_closed)(void *ctx, const CtrlAddr *a);                 // its WebSocket is gone
-    // In the DSPi's own network: 1 a device that is new, 2 one that went on from the welcome page (meet: it
-    // does now). 0 in any other network.
-    uint8_t (*guest)(void *ctx, const uint8_t mac[6], bool meet);
+    // In the DSPi's own network: WEB_GUEST_* of the device, which becomes now if that is not 0. 0 in any other network.
+    uint8_t (*guest)(void *ctx, const uint8_t mac[6], uint8_t now);
 } WebOps;
 
 struct WebSrv;

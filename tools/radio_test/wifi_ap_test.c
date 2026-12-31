@@ -11,7 +11,7 @@
 #include "net_test_util.h"
 #include "radio_store.h"
 
-enum { E_SET_SSID = 0, E_LINK = 16, E_PSK_SUP = 46 };
+enum { E_SET_SSID = 0, E_ASSOC_IND = 8, E_REASSOC_IND = 10, E_LINK = 16, E_PSK_SUP = 46 };
 enum { D_DISCOVER = 1, D_OFFER, D_REQUEST, D_DECLINE, D_ACK, D_NAK, D_RELEASE, D_INFORM };
 #define AP_IP t_ip(192, 168, 4, 1)
 
@@ -363,17 +363,46 @@ static void test_devices(void) {
         run_us(3000);
         CHECK(over ? g_n == 0 : g_n >= 42 + at + 16 && t_udp_valid(g_f, g_n) && !memcmp(g_f + 42 + at, rr, sizeof rr), "name of %d bytes", at - 16);
     }
-    // Who went on from the welcome page stays so while it keeps its place.
-    CHECK(dhcps_guest(&RB.dhcps, mac, false) == 1 && dhcps_guest(&RB.dhcps, mac, true) == 2 && dhcps_guest(&RB.dhcps, mac, false) == 2, "went on");
-    CHECK(ask(3, D_REQUEST, t_ip(192, 168, 4, 4), 0, 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, mac, false) == 2, "still after renewing");
+    // Who went on from the welcome page stays so until it joins again.
+    CHECK(dhcps_guest(&RB.dhcps, mac, 0) == 1 && dhcps_guest(&RB.dhcps, mac, 2) == 2 && dhcps_guest(&RB.dhcps, mac, 0) == 2, "went on");
+    CHECK(ask(3, D_REQUEST, t_ip(192, 168, 4, 4), 0, 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, mac, 0) == 2, "still after renewing");
     ask(3, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
-    CHECK(dhcps_guest(&RB.dhcps, mac, true) == 1, "gone: unknown");
-    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, false) == 2, "back again: known");
+    CHECK(dhcps_guest(&RB.dhcps, mac, 2) == 1, "gone: unknown");
+    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, 0) == 1, "back again: greeted again");
+    CHECK(dhcps_guest(&RB.dhcps, mac, 2) == 2 && join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, 0) == 1,
+          "also when it left without a word");
+    CHECK(dhcps_guest(&RB.dhcps, mac, 3) == 3 && dhcps_guest(&RB.dhcps, mac, 0) == 3 && dhcps_guest(&RB.dhcps, mac, 2) == 2 &&
+          dhcps_guest(&RB.dhcps, mac, 3) == 3 && ask(3, D_REQUEST, t_ip(192, 168, 4, 4), 0, 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, mac, 0) == 3 &&
+          join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, 0) == 1, "the other way to go on is kept alike");
+    CHECK(dhcps_guest(&RB.dhcps, mac, 2) == 2 && ask(3, D_REQUEST, 0, t_ip(192, 168, 4, 4), 0, NULL) == D_ACK &&
+          dhcps_guest(&RB.dhcps, mac, 0) == 1, "or asks for the address it had");
+    CHECK(dhcps_guest(&RB.dhcps, mac, 2) == 2 && ask(3, D_REQUEST, 0, t_ip(192, 168, 4, 5), 0, NULL) == D_ACK &&
+          dhcps_guest(&RB.dhcps, mac, 0) == 1, "or for another");
+    ask(3, D_RELEASE, t_ip(192, 168, 4, 5), 0, AP_IP, NULL);
+    CHECK(join_dev(3) != 0, "in");
+    // Some go on with their address without asking: then the radio tells of the join.
+    uint8_t m9[6] = { 0x02, 0, 0, 0, 0, 9 };
+    for (int re = 0; re < 2; re++) {
+        CHECK(dhcps_guest(&RB.dhcps, mac, 2) == 2, "went on");
+        memcpy(F.ev_addr, m9, 6);
+        event(1, re ? E_REASSOC_IND : E_ASSOC_IND, 0, 0);
+        run_us(3000);
+        CHECK(dhcps_guest(&RB.dhcps, mac, 0) == 2, "another device's join is not its own");
+        memcpy(F.ev_addr, mac, 6);
+        event(0, re ? E_REASSOC_IND : E_ASSOC_IND, 0, 0);
+        event(1, E_LINK, 0, 1);
+        run_us(3000);
+        CHECK(dhcps_guest(&RB.dhcps, mac, 0) == 2, "nor is anything else the radio tells");
+        event(1, re ? E_REASSOC_IND : E_ASSOC_IND, 0, 0);
+        run_us(3000);
+        CHECK(dhcps_guest(&RB.dhcps, mac, 0) == 1 && RB.ap.state == WIFI_AP_UP, "joined again: greeted again");
+    }
+    memset(F.ev_addr, 0, 6);
     ask(3, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
     uint8_t m40[6] = { 0x02, 0, 0, 0, 0, 40 };
-    CHECK(ask(40, D_REQUEST, 0, t_ip(192, 168, 4, 4), 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, m40, false) == 1, "another one in its place is new");
+    CHECK(ask(40, D_REQUEST, 0, t_ip(192, 168, 4, 4), 0, NULL) == D_ACK && dhcps_guest(&RB.dhcps, m40, 0) == 1, "another one in its place is new");
     ask(40, D_RELEASE, t_ip(192, 168, 4, 4), 0, AP_IP, NULL);
-    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, false) == 1, "and then it is new too");
+    CHECK(join_dev(3) == t_ip(192, 168, 4, 4) && dhcps_guest(&RB.dhcps, mac, 0) == 1, "and then it is new too");
     // Everything else goes on to the receiver behind, and ping works.
     g_udp = 0;
     fake_queue_eth(&F, f, t_udp(f, RB.mac, mac, t_ip(192, 168, 4, 4), AP_IP, 5000, 43715, 20));

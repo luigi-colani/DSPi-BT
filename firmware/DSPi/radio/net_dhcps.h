@@ -18,7 +18,7 @@ typedef struct {
     struct {
         uint8_t  mac[6];
         bool     used;
-        bool     met;                   // it asked to go on in its browser: dhcps_guest()
+        uint8_t  met;                   // how it went on from the welcome page since it joined; 0 not yet
         uint32_t until;                 // NetIf seconds clock
     } l[DHCPS_LEASES];
     uint16_t offers, acks, naks, full, dns;
@@ -30,7 +30,9 @@ typedef struct {
 void dhcps_attach(NetDhcps *d, NetIf *n);
 void dhcps_detach(NetDhcps *d, NetIf *n);
 unsigned dhcps_leases(const NetDhcps *d, uint32_t sec);
-// 1: a device that has only just come. 2: one that has seen the welcome page and went on; meet makes it one.
-uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], bool meet);
+// 1: a device that has only just come. Else how it went on from the welcome page (WEB_GUEST_*, web_srv.h);
+// now, if not 0, sets that. Until it joins again.
+uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], uint8_t now);
+void dhcps_joined(NetDhcps *d, const uint8_t mac[6]);
 
 #endif // NET_DHCPS_H

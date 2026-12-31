@@ -55,7 +55,7 @@ typedef struct {
 void wifi_ap_config(WifiAp *a, const WifiApCfg *c, bool automatic, bool changed);
 bool wifi_ap_ask(WifiAp *a, bool on, uint32_t sec);                   // false: not set up
 void wifi_ap_radio_reset(WifiAp *a);
-void wifi_ap_event(WifiAp *a, const RadioEvent *ev);
+bool wifi_ap_event(WifiAp *a, const RadioEvent *ev);   // true: ev->addr has just joined
 // One step. home: the station has an address. Runs at least once a second while the radio is up.
 void wifi_ap_poll(WifiAp *a, WifiJoin *w, RadioSvc *s, uint32_t sec, bool home, uint32_t now_us);
 static inline bool wifi_ap_scan_ok(const WifiAp *a) {

@@ -126,11 +126,9 @@ static void dhcp_in(NetDhcps *d, NetIf *n, RadioSvc *s, const NetUdpRx *u) {
             reply(n, s, T_NAK, keep, 0);
             return;
         }
-        bool met = d->l[w].met && !memcmp(d->l[w].mac, mac, 6);
-        if (i >= 0 && (uint32_t)i != w) {
-            met = d->l[i].met;
-            d->l[i].used = false;
-        }
+        // Without an address of its own yet it has just joined, and gets the welcome page again.
+        uint8_t met = ci && i >= 0 ? d->l[i].met : 0u;
+        if (i >= 0) d->l[i].used = false;
         memcpy(d->l[w].mac, mac, 6);
         d->l[w].met = met;
         d->l[w].used = true;
@@ -222,11 +220,17 @@ void dhcps_detach(NetDhcps *d, NetIf *n) {
     n->udp_ctx = d->next_ctx;
 }
 
-uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], bool meet) {
+uint8_t dhcps_guest(NetDhcps *d, const uint8_t mac[6], uint8_t now) {
     int i = find(d, mac);
     if (i < 0) return 1;           // an address of its own choice: always new, the page is there for it all the same
-    if (meet) d->l[i].met = true;
-    return d->l[i].met ? 2u : 1u;
+    if (now) d->l[i].met = now;
+    return d->l[i].met ? d->l[i].met : 1u;
+}
+
+// Not every device asks for its address again, so the radio's word counts too.
+void dhcps_joined(NetDhcps *d, const uint8_t mac[6]) {
+    int i = find(d, mac);
+    if (i >= 0) d->l[i].met = 0;
 }
 
 unsigned dhcps_leases(const NetDhcps *d, uint32_t sec) {

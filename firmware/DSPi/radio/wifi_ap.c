@@ -9,6 +9,8 @@
 #define WLC_SET_DTIMPRD    78u
 #define WLC_GET_ASSOCLIST  159u
 #define WLC_SET_WSEC_PMK   268u
+#define EV_ASSOC_IND       8u
+#define EV_REASSOC_IND     10u
 #define EV_LINK            16u
 
 #define IF_AP              1u
@@ -50,9 +52,10 @@ void wifi_ap_radio_reset(WifiAp *a) {
     if (a->state == WIFI_AP_STOPPING) a->step = Z_DONE;   // nothing left to stop
 }
 
-void wifi_ap_event(WifiAp *a, const RadioEvent *ev) {
-    if (ev->ifidx != IF_AP || ev->type != EV_LINK) return;
-    a->link = (ev->flags & 1u) != 0;
+bool wifi_ap_event(WifiAp *a, const RadioEvent *ev) {
+    if (ev->ifidx != IF_AP) return false;
+    if (ev->type == EV_LINK) a->link = (ev->flags & 1u) != 0;
+    return ev->type == EV_ASSOC_IND || ev->type == EV_REASSOC_IND;
 }
 
 static void go(WifiAp *a, uint8_t state) {

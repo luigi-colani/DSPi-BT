@@ -694,7 +694,7 @@ static void on_event(void *ctx, const RadioEvent *ev) {
 #endif
     wifi_join_event(&rb->wifi, ev);
 #ifdef DSPI_RADIO_AP
-    wifi_ap_event(&rb->ap, ev);
+    if (wifi_ap_event(&rb->ap, ev)) dhcps_joined(&rb->dhcps, ev->addr);
 #endif
     wifi_scan_event(&rb->scan, ev, now_us(rb));
 }
