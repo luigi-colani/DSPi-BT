@@ -1,7 +1,7 @@
 # Spectrum Analyser (RTA / FFT) Specification
 
 *Status: implemented, hardware-untested*
-*Last updated: 2026-11-16 (section 5.1 and the vendor command names on the paged protocol of firmware 1.1.7). Previously 2026-10-23 (FINISH sliced into steps; bins staged and published in one step). Previously 2026-09-12 (shared elliptic b0; Blackman-Harris FFT window; sixth-order bass bands; protocol V3, continuous 10–200 Hz bass bank plus FFT up to 1024 points)*
+*Last updated: 2026-12-30 (3.5: a pause in the audio starts a new picture). Previously 2026-11-16 (section 5.1 and the vendor command names on the paged protocol of firmware 1.1.7). Previously 2026-10-23 (FINISH sliced into steps; bins staged and published in one step). Previously 2026-09-12 (shared elliptic b0; Blackman-Harris FFT window; sixth-order bass bands; protocol V3, continuous 10–200 Hz bass bank plus FFT up to 1024 points)*
 
 ## 1. Overview
 
@@ -280,6 +280,13 @@ on its own if it sees the device rate differ from the rate it armed with.
 Averaging and peak-hold state are cleared on tap, mask, or rate change and by
 `RTA_CTL_RESET_AVG`. The soft-mute envelope is not a restart condition; the
 tap simply sees the faded samples.
+
+A pause (no audio packet for `RTA_PAUSE_US`, 200 ms) does the same when the next
+packet arrives. The averages, the bass filters and a half-filled frame advance
+only with audio, so without this the first pictures after a pause showed the old
+sound at full level, fading over `avg_ms`. During the pause the last frame stays
+readable and its `age_ms` grows, which a client draws as silence; from the first
+packet until the next publish `age_ms` is 0xFFFF.
 
 ### 3.6 Auto-off
 

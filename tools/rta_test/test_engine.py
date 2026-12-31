@@ -9,6 +9,7 @@ DSP = ROOT / 'firmware/DSPi'
 HARNESS = r'''
 #include <assert.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #define CONFIG_H
@@ -26,6 +27,10 @@ HARNESS = r'''
 #define NUM_OUTPUT_CHANNELS 4
 #endif
 #define NUM_STEREO_INPUTS 2
+// For the wire and limiter headers behind transient_region.h (values from config.h)
+#define NUM_CHANNELS (NUM_INPUT_CHANNELS + NUM_OUTPUT_CHANNELS)
+#define MAX_BANDS 12
+#define AUDIO_BUFFER_SAMPLES 192
 static struct { uint32_t freq; } audio_state = {48000};
 static struct { struct { bool enabled; } outputs[NUM_OUTPUT_CHANNELS]; } matrix_mixer;
 typedef struct { uint8_t n_derived; } UpmixCoeffs;
@@ -63,6 +68,7 @@ void notify_push_rta_config(const void *c, ParamSource src) {
     evt_count++; memcpy(&evt_cfg,c,sizeof(evt_cfg)); evt_src=src;
 }
 static double tone_hz=100;
+static bool failed;
 static void packet(bool tone) {
     rta_pipe_t buf[48];
     for (int i=0; i<48; ++i) {
@@ -203,7 +209,43 @@ int main(void) {
     // Silence after the resume: a frame built from leftover owner bytes would not be.
     bytes=rta_bin_frame(&len); h=(const RtaBinFrameHeader *)bytes;
     for (unsigned b=0; b<h->n_bins; b++) assert(bytes[sizeof(RtaBinFrameHeader)+b]==0);
-    return 0;
+    // A pause in the audio ends the picture: what plays next never shows what played before it, in the
+    // bass bank, the FFT bands or the bins, although a frame was half filled when the audio stopped.
+    audio_state.freq=48000; cfg.fft_order=caps.fft_order_default; cfg.avg_ms=300; cfg.peak_decay_db_s=12;
+    assert(rta_set_config(&cfg,sizeof(cfg),PARAM_SRC_HOST_SET)); rta_service();
+    static const struct { double hz; uint8_t band; } before_pause[2]={{50,7},{5000,27}};
+    for (int k=0;k<2;k++) {
+        rta_restart(); tone_hz=before_pause[k].hz;
+        for (int i=0;i<600 || rta.phase!=PH_FILL || rta.wr<rta.n/2;i++) { rta_note_read(); packet(true); }
+        rta_get_band_frame(0,&f); assert(f.avg[before_pause[k].band]>220);
+        // A gap shorter than a pause keeps the averages
+        now+=100000; rta_note_read(); packet(true);
+        rta_get_band_frame(0,&f); assert(f.age_ms!=0xFFFF && f.avg[before_pause[k].band]>220);
+        while (rta.phase!=PH_FILL || rta.wr<rta.n/2) { rta_note_read(); packet(true); }
+        // Without audio the last frame stays readable and only gets older
+        for (int i=0;i<30;i++) { now+=100000; rta_note_read(); rta_service(); bg_run_one(); }
+        rta_get_band_frame(0,&f); assert(f.age_ms>=3000 && f.avg[before_pause[k].band]>220);
+        uint8_t bins_before=rta.bin_seq; int seen=0, worst=0, worst_bin=0;
+        unsigned at=(unsigned)(before_pause[k].hz*rta.n/48000+.5);
+        tone_hz=1000;
+        for (int i=0;i<200;i++) {
+            rta_note_read(); packet(true);
+            rta_get_band_frame(0,&f);
+            if (f.age_ms==0xFFFF) { assert(rta.bin_seq==bins_before); continue; }
+            seen++;
+            if (f.avg[before_pause[k].band]>worst) worst=f.avg[before_pause[k].band];
+            if (f.peak[before_pause[k].band]>worst) worst=f.peak[before_pause[k].band];
+            bytes=rta_bin_frame(&len);
+            if (k && bytes[sizeof(RtaBinFrameHeader)+at]>worst_bin) worst_bin=bytes[sizeof(RtaBinFrameHeader)+at];
+        }
+        if (worst>=RTA_LEVEL_ZERO_DBFS-80 || worst_bin>=RTA_LEVEL_ZERO_DBFS-80) {
+            fprintf(stderr,"after a pause %g Hz still reads %.1f dB (bins %.1f dB)\n",before_pause[k].hz,
+                    (worst-RTA_LEVEL_ZERO_DBFS)/2.,(worst_bin-RTA_LEVEL_ZERO_DBFS)/2.);
+            failed=true;
+        }
+        assert(seen>100 && f.avg[20]>220);
+    }
+    return failed;
 }
 '''
 with tempfile.TemporaryDirectory() as temp:
@@ -217,6 +259,6 @@ with tempfile.TemporaryDirectory() as temp:
                         '-fsanitize=undefined','-fno-sanitize-recover=all',
                         '-DRTA_HOST','-DPICO_RP2350=%d'%flt,'-DRTA_SAMPLE_FLOAT=%d'%flt,
                         '-I'+str(tmp),'-I'+str(DSP),str(source),
-                        str(DSP/'rta_fft.c'),str(DSP/'rta_bass.c'),'-o',str(exe)],check=True)
+                        str(DSP/'rta_fft.c'),str(DSP/'rta_bass.c'),'-lm','-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
-        print('PASS engine %s: protocol, all-channel cadence, bins, liveness, restart, off, timeout, eviction' % ('float' if flt else 'Q28'))
+        print('PASS engine %s: protocol, all-channel cadence, bins, liveness, restart, off, timeout, eviction, pause' % ('float' if flt else 'Q28'))

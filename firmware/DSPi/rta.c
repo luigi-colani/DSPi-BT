@@ -56,6 +56,8 @@ enum { PH_FILL = 0, PH_FFT = 1, PH_FINISH = 2, PH_PUBLISH = 3 };
 #define RTA_FINISH_BINS_PER_CHUNK   16u
 // Chunk cost estimates: one per FFT stage (at most 8 at order 10), then the finish.
 #define RTA_CHUNK_EST_FINISH        8u
+// No audio for this long is a pause: what plays next starts a picture of its own.
+#define RTA_PAUSE_US                200000u
 _Static_assert(((RTA_ORDER_MAX - 1) & 1) + ((RTA_ORDER_MAX - 1) >> 1) + 3 <= RTA_CHUNK_EST_FINISH,
                "an FFT stage has no chunk estimate slot");
 
@@ -91,6 +93,7 @@ static struct {
     uint32_t  rate_hz;
     uint16_t  live_mask;
     uint32_t  last_read_us;
+    uint32_t  last_packet_us;
     bool      ever_read;
     RtaChannel ch_state[RTA_MAX_TRACKED];
     RtaBassCoeffs bass_coeffs;
@@ -562,8 +565,16 @@ void __not_in_flash_func(rta_packet_begin)(uint32_t sample_count) {
     v->produced = 0;
     v->bass_tap = rta.cfg.tap;
     v->bass_mask = rta.state != RTA_STATE_IDLE ? compute_live_mask() : 0;
-    // Core 0, before dispatch: reset channels that disappear or return.
+    // Core 0, before dispatch: reset channels that disappear or return, and all of them after a pause.
+    // Time only passes for the averages and the bass filters while audio does, so they would show the
+    // old sound first, and so would a frame half filled with it.
     uint16_t changed = rta.state != RTA_STATE_IDLE ? v->bass_mask ^ rta.bass_mask : 0;
+    uint32_t now = time_us_32();
+    if (now - rta.last_packet_us >= RTA_PAUSE_US && rta.state != RTA_STATE_IDLE) {
+        changed |= v->bass_mask;
+        if (rta.phase == PH_FILL) rta.wr = 0;
+    }
+    rta.last_packet_us = now;
     for (int ch = 0; ch < RTA_MAX_TRACKED; ch++) {
         v->bass_busy_us[ch] = 0;
         if (changed & (1u << ch)) {
